@@ -4934,13 +4934,35 @@ function Market.CreateCoverage(f)
         lbl:SetPoint("TOPLEFT", 40 + h * cellW, markY - 5)
         lbl:SetText(string.format("%02d", h))
     end
-    -- Zwei Hinweiszeilen: Uhrzeiten und Wochentage
+    -- Status-Kästchen: rot mit X = zu wenig Daten, grün mit OK = genug; Maus drüber zeigt, was fehlt
+    local badge = CreateFrame("Frame", nil, o)
+    badge:SetSize(26, 14)
+    badge:SetPoint("TOPLEFT", 12, markY - 17)
+    badge.bg = badge:CreateTexture(nil, "ARTWORK")
+    badge.bg:SetAllPoints()
+    badge.label = T.Text(badge, 10, C.text)
+    badge.label:SetPoint("CENTER", 0, 0)
+    badge:EnableMouse(true)
+    badge:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        for _, l in ipairs(Market.rhythmTip or {}) do
+            if l == "" or l[1] == "" then
+                GameTooltip:AddLine(" ")
+            else
+                GameTooltip:AddLine(l[1], l[2][1], l[2][2], l[2][3], true)
+            end
+        end
+        GameTooltip:Show()
+    end)
+    badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    o.badge = badge
+    -- Zwei Zeilen: Status (neben dem Kästchen) und Legende der Streifen
     o.hintH = T.Text(o, 10, C.text)
-    o.hintH:SetPoint("TOPLEFT", 12, markY - 18)
+    o.hintH:SetPoint("LEFT", badge, "RIGHT", 8, 0)
     o.hintH:SetPoint("RIGHT", o, "RIGHT", -10, 0)
     o.hintH:SetWordWrap(false)
     o.hintD = T.Text(o, 10, C.muted)
-    o.hintD:SetPoint("TOPLEFT", 12, markY - 31)
+    o.hintD:SetPoint("TOPLEFT", 12, markY - 33)
     o.hintD:SetPoint("RIGHT", o, "RIGHT", -10, 0)
     o.hintD:SetWordWrap(false)
     o:Hide()
@@ -4948,43 +4970,57 @@ function Market.CreateCoverage(f)
 end
 
 -- Hinweistexte zum Rhythmus-Fortschritt (nur Spielzeiten, nie Zeiten, zu denen du nicht online warst)
+-- Rückgabe: enough (genug Daten für ein Muster), Statuszeile, Legende, Tooltip-Zeilen
+-- ({ text, Farbe } bzw. "" für eine Leerzeile).
 function Market.RhythmHints(pr)
     local L = ns.L
-    local function hours(list) local o = {} for i, h in ipairs(list) do o[i] = string.format("%d", h) end return o end
-    local sug = #pr.suggest > 0 and string.format(" Am besten nochmal um %s Uhr scannen, da warst du schon online.",
-        L.JoinList(hours(pr.suggest), "oder")) or ""
-    local hText
+    local function hours(list)
+        local o = {}
+        for i, h in ipairs(list) do o[i] = string.format("%d", h) end
+        return L.JoinList(o) .. " Uhr"
+    end
+    local function days(list)
+        local o = {}
+        for i, w in ipairs(list) do o[i] = L.WEEKDAYS_SHORT[w] end
+        return L.JoinList(o)
+    end
+    -- ein Item erscheint, sobald 2 Uhrzeiten oder 2 Wochentage zählen
+    local enough = #pr.hoursOk >= 2 or #pr.daysOk >= 2
+    local status
     if #pr.hoursOk >= 3 then
-        hText = string.format("Uhrzeiten, die zählen: %s Uhr. Genug für ein Muster.", L.JoinList(hours(pr.hoursOk)))
-        if #pr.suggest > 0 then
-            hText = hText .. string.format(" Genauer wird es mit %s Uhr.", L.JoinList(hours(pr.suggest), "oder"))
-        end
-    elseif #pr.hoursOk > 0 then
-        hText = string.format("Uhrzeiten, die zählen: %s Uhr. %s%s", L.JoinList(hours(pr.hoursOk)),
-            pr.needHours > 0 and string.format("Für ein Muster fehlt noch %d, verlässlich ab 3.", pr.needHours)
-                or "Reicht für ein erstes Muster, verlässlich ab 3.", sug)
-    elseif #pr.playHours > 0 then
-        hText = "Noch keine Uhrzeit zählt: Eine Uhrzeit braucht Scans an 2 verschiedenen Tagen." .. sug
+        status = "Rhythmus verlässlich: " .. hours(pr.hoursOk) .. " zählen."
+    elseif enough then
+        status = "Genug Daten für ein erstes Muster. Verlässlich ab 3 Uhrzeiten."
+    elseif #pr.playHours == 0 then
+        status = "Noch keine Scans erfasst."
     else
-        hText = "Noch keine Scans erfasst. Scanne zu deinen üblichen Spielzeiten an mehreren Tagen."
+        status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
     end
-    local days = {}
-    for i, w in ipairs(pr.daysOk) do days[i] = L.WEEKDAYS_SHORT[w] end
-    local once = {}
-    for i, w in ipairs(pr.daysOnce) do once[i] = L.WEEKDAYS_SHORT[w] end
-    local dText
-    if #days >= 2 then
-        dText = string.format("Wochentage, die zählen: %s.", L.JoinList(days))
-    elseif #days == 1 then
-        dText = string.format("Wochentag, der zählt: %s.", days[1])
-    else
-        dText = "Wochentage zählen ab dem zweiten Scan am selben Wochentag (eine Woche später)."
+    local legend = "Streifen unter den Stunden: grün = zählt schon, gelb = an einem anderen Tag nochmal scannen."
+
+    local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
+    local tip = {}
+    local function add(text, col) tip[#tip + 1] = { text, col or GREY } end
+    add("Uhrzeiten", WHITE)
+    add("Eine Uhrzeit zählt, wenn du an 2 verschiedenen Tagen zu dieser Stunde scannst.")
+    if #pr.hoursOk > 0 then add("Zählt schon: " .. hours(pr.hoursOk), GREEN) end
+    if pr.needHours > 0 then
+        add(pr.needHours == 1 and "Es fehlt noch 1 Uhrzeit." or ("Es fehlen noch " .. pr.needHours .. " Uhrzeiten."), YELLOW)
     end
-    dText = dText .. " Dafür reicht ein Scan pro Tag, egal zu welcher Uhrzeit."
-    if #once > 0 then
-        dText = dText .. string.format(" %s: in der nächsten Woche wieder scannen.", L.JoinList(once))
+    if #pr.suggest > 0 then
+        add("Am einfachsten an einem anderen Tag um:", GREY)
+        for _, h in ipairs(pr.suggest) do add(string.format("    %d Uhr", h), YELLOW) end
+        add("(Zu diesen Zeiten warst du schon einmal online.)")
+    elseif #pr.playHours == 0 then
+        add("Scanne zu deinen üblichen Spielzeiten an mehreren Tagen.", YELLOW)
     end
-    return hText, dText
+    add("")
+    add("Wochentage", WHITE)
+    add("Ein Wochentag zählt, wenn du an ihm in 2 verschiedenen Wochen scannst.")
+    add("Dafür reicht ein Scan pro Tag, egal zu welcher Uhrzeit.")
+    if #pr.daysOk > 0 then add("Zählt schon: " .. days(pr.daysOk), GREEN) end
+    if #pr.daysOnce > 0 then add("Nächste Woche nochmal: " .. days(pr.daysOnce), YELLOW) end
+    return enough, status, legend, tip
 end
 
 function Market.RefreshCoverage(o)
@@ -5028,9 +5064,17 @@ function Market.RefreshCoverage(o)
         local col = pr.dayOk[w] and { 0.4, 0.85, 0.4 } or (pr.dayOnce[w] and { 1, 0.82, 0.2 }) or C.muted
         lbl:SetTextColor(col[1], col[2], col[3])
     end
-    local hText, dText = Market.RhythmHints(pr)
-    o.hintH:SetText(hText)
-    o.hintD:SetText(dText)
+    local enough, status, legend, tip = Market.RhythmHints(pr)
+    Market.rhythmTip, Market.rhythmEnough = tip, enough
+    if enough then
+        o.badge.bg:SetColorTexture(0.2, 0.55, 0.25, 0.95)
+        o.badge.label:SetText("OK")
+    else
+        o.badge.bg:SetColorTexture(0.75, 0.15, 0.15, 0.95)
+        o.badge.label:SetText("X")
+    end
+    o.hintH:SetText(status)
+    o.hintD:SetText(legend)
     o.covered, o.gaps = covered, gaps
     return covered, gaps
 end

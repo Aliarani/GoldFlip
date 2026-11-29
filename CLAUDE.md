@@ -176,9 +176,12 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     Werte beim nächsten Messen um.
   - `L.RhythmProgress` sagt, welche Uhrzeiten und Wochentage schon zählen (Tage ≥ 2, Maximum über
     alle Items) und schlägt nur Uhrzeiten vor, zu denen schon gescannt wurde (Spielzeiten):
-    zuerst häufig gespielte, dann tagsüber vor 0–6 Uhr, dann nah am letzten Scan. Die
-    Scan-Abdeckung zeigt das als Streifen unter den Spalten (grün zählt, gelb erst ein Tag),
-    farbige Wochentage und zwei Hinweiszeilen (`Market.RhythmHints`).
+    zuerst tagsüber (ab 7 Uhr) vor nachts, dann nah am letzten Scan, dann häufig gespielte.
+    Gelb („erst ein Tag“) wird nur, was im Raster auch zu sehen ist. Die Scan-Abdeckung zeigt
+    Streifen unter den Spalten (grün zählt, gelb erst ein Tag), farbige Wochentage, ein
+    Status-Kästchen (rot mit X = zu wenig Daten, grün mit OK = mindestens 2 Uhrzeiten oder
+    Wochentage zählen) mit einer kurzen Zeile daneben, eine Legende und die Details im Tooltip
+    des Kästchens. `Market.RhythmHints` liefert `enough, status, legend, tip`.
 - **Abverkauf:**
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.

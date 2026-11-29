@@ -22,20 +22,30 @@ for _, s in ipairs(scans) do
     L.RecordSeason(db, "300:0:0:0", 300, 1000 + h, 10, t)
   end
 end
+-- wie im Spiel: nachts um 0 und 3 Uhr mehrfach gescannt (hellere Kästchen)
+L.RecordCoverage(db, at(28, 0) + 25 * 60); L.RecordCoverage(db, at(28, 3) + 25 * 60)
+L.RecordCoverage(db, at(29, 17)) -- letzter Scan heute 17:30
+-- ein Item hat ein Donnerstags-Fach aus älteren Daten, im Raster ist Donnerstag aber leer
+db.season["400:0:0:0"] = { all = { n = 1, p = 1, q = 1 }, h = {}, w = { [4] = { n = 1, p = 1, q = 1, d = 1 } } }
 
 local p = L.RhythmProgress(db)
 assert(#p.hoursOk == 1 and p.hoursOk[1] == 13, "nur 13 Uhr zählt (Sa und So)")
 assert(p.needHours == 1, "für ein Muster fehlt noch 1 Uhrzeit")
 assert(#p.hoursOnce == 9, "9 Uhrzeiten erst an einem Tag")
-assert(table.concat(p.suggest, ",") == "15,16,17", "Vorschlag tagsüber, nah am letzten Scan: " .. table.concat(p.suggest, ","))
+assert(table.concat(p.suggest, ",") == "15,16,17", "tagsüber vor nachts, nah am letzten Scan: " .. table.concat(p.suggest, ","))
 for h = 5, 11 do assert(not p.hourOk[h] and not p.hourOnce[h], "nie gespielte Uhrzeit wird nicht vorgeschlagen: " .. h) end
 assert(#p.daysOk == 0 and #p.daysOnce == 3, "Fr, Sa, So erst je eine Woche")
+assert(not p.dayOnce[4], "Donnerstag nicht gelb, wenn im Raster kein Scan zu sehen ist")
 
-local hText, dText = ns.Market.RhythmHints(p)
-print(hText); print(dText)
-assert(hText:find("Uhrzeiten, die zählen: 13 Uhr") and hText:find("fehlt noch 1") and hText:find("15, 16 oder 17 Uhr"))
-assert(not hText:find("morgens") and not hText:find(" 0 ") , "keine Nachtzeiten")
-assert(dText:find("ein Scan pro Tag") and dText:find("Fr, Sa und So: in der nächsten Woche"))
+local function tipText(tip) local o = {} for _, l in ipairs(tip) do o[#o + 1] = type(l) == "table" and l[1] or "" end return table.concat(o, "\n") end
+local enough, status, legend, tip = ns.Market.RhythmHints(p)
+print(status); print(legend); print(tipText(tip))
+assert(not enough and status:find("zu wenig Daten"), "rotes X: zu wenig Daten")
+assert(#status < 90 and #legend < 110, "kurze Zeilen")
+local tt = tipText(tip)
+assert(tt:find("Zählt schon: 13 Uhr") and tt:find("Es fehlt noch 1 Uhrzeit") and tt:find("    15 Uhr") and tt:find("    17 Uhr"))
+assert(not tt:find("    0 Uhr") and not tt:find("    3 Uhr"), "keine Nachtzeiten im Vorschlag")
+assert(tt:find("ein Scan pro Tag") and tt:find("Nächste Woche nochmal: Fr, Sa und So"))
 
 -- eine Woche später: Freitag 20 Uhr und Montag 18 Uhr gescannt
 L.RecordCoverage(db, at(30, 18)); L.RecordSeason(db, "300:0:0:0", 300, 1100, 10, at(30, 18))
@@ -44,9 +54,10 @@ L.RecordCoverage(db, fri); L.RecordSeason(db, "300:0:0:0", 300, 1100, 10, fri)
 p = L.RhythmProgress(db)
 assert(p.hourOk[15] and p.hourOk[13] and #p.hoursOk == 2 and p.needHours == 0, "15 Uhr zählt jetzt auch")
 assert(p.dayOk[5] and #p.daysOk == 1, "Freitag zählt (zwei Freitage)")
-hText, dText = ns.Market.RhythmHints(p)
-print(hText); print(dText)
-assert(hText:find("Reicht für ein erstes Muster") and dText:find("Wochentag, der zählt: Fr"))
+enough, status, legend, tip = ns.Market.RhythmHints(p)
+print(status)
+assert(enough and status:find("Genug Daten für ein erstes Muster"), "grün: 2 Uhrzeiten")
+assert(tipText(tip):find("Zählt schon: Fr"), "Freitag im Tooltip")
 
 -- Tageszählung nach Ortszeit: 0:30 und 13:30 am selben Samstag sind ein Tag
 assert(db.season["300:0:0:0"].w[6].d == 1, "Samstag nur ein Tag, auch mit Scan um 0:30")
@@ -61,8 +72,8 @@ L.RecordSeason(old, "300:0:0:0", 300, 1000, 10, t0 + 3600 * 0 + 60 * 25)
 assert(b.d == 1, "alter UTC-Tag umgerechnet, gleicher Tag zählt nicht doppelt: " .. tostring(b.d))
 
 -- leere Daten
-hText, dText = ns.Market.RhythmHints(L.RhythmProgress({ coverage = {}, season = {} }))
-assert(hText:find("Noch keine Scans"))
+enough, status = ns.Market.RhythmHints(L.RhythmProgress({ coverage = {}, season = {} }))
+assert(not enough and status:find("Noch keine Scans"))
 
 -- im Fenster: Streifen und Hinweise sichtbar
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
@@ -73,7 +84,14 @@ local F = GoldFlipFrame
 F.tabs[7].scripts.OnClick(F.tabs[7])
 assert(F.coverage.shown, "Abdeckung sichtbar")
 assert(F.coverage.marks[13].shown and F.coverage.marks[15].shown and not F.coverage.marks[8].shown, "Streifen je Uhrzeit")
-assert(F.coverage.hintH.text:find("Uhrzeiten, die zählen"), "Hinweis Uhrzeiten")
+assert(F.coverage.hintH.text:find("Genug Daten"), "Statuszeile")
+assert(F.coverage.badge.label.text == "OK", "grünes Kästchen bei genug Daten")
+F.coverage.badge.scripts.OnEnter(F.coverage.badge)
+-- zu wenig Daten: rotes Kästchen mit X
+d.coverage, d.season = { [6] = { [13] = 1 } }, {}
+ns.Market.RefreshCoverage(F.coverage)
+assert(F.coverage.badge.label.text == "X" and F.coverage.hintH.text:find("zu wenig Daten"), "rotes X")
+F.coverage.badge.scripts.OnEnter(F.coverage.badge)
 assert(not F.coverage.title.text:find("am meisten fehlt"), "kein Nacht-/Morgen-Hinweis mehr")
 for _, c in ipairs(F.coverage.cells) do if c.h == 16 then c.scripts.OnEnter(c) break end end
 print("ALLE RHYTHMUS-FORTSCHRITT-TESTS OK")

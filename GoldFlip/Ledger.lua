@@ -1299,9 +1299,12 @@ function L.RhythmProgress(db)
             end
         end
     end
+    -- "gespielt" (gelb markierbar) nur, was auch im Raster zu sehen ist; die Item-Fächer allein
+    -- zählen nur, wenn es noch gar keine Abdeckung gibt (z. B. ältere Daten)
+    local hasCover = next(hourScans) ~= nil
     local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {} }
     for h = 0, 23 do
-        local played = (hourScans[h] or 0) > 0 or (hourD[h] or 0) > 0
+        local played = (hourScans[h] or 0) > 0 or (not hasCover and (hourD[h] or 0) > 0)
         if played then p.playHours[#p.playHours + 1] = h end
         if (hourD[h] or 0) >= MIN_DAYS then
             p.hoursOk[#p.hoursOk + 1] = h
@@ -1312,12 +1315,12 @@ function L.RhythmProgress(db)
     for _, w in ipairs({ 1, 2, 3, 4, 5, 6, 0 }) do -- Mo bis So
         if (dayD[w] or 0) >= MIN_DAYS then
             p.daysOk[#p.daysOk + 1] = w
-        elseif (dayScans[w] or 0) > 0 or (dayD[w] or 0) > 0 then
+        elseif (dayScans[w] or 0) > 0 or (not hasCover and (dayD[w] or 0) > 0) then
             p.daysOnce[#p.daysOnce + 1] = w
         end
     end
-    -- Vorschlag: Uhrzeiten mit nur einem Tag; zuerst die, zu denen du am häufigsten online bist,
-    -- dann lieber tagsüber als nachts (0-6 Uhr), dann nah an deinem letzten Scan
+    -- Vorschlag: Uhrzeiten mit nur einem Tag; zuerst tagsüber (ab 7 Uhr) statt nachts, dann nah
+    -- an deinem letzten Scan (da bist du typischerweise online), dann häufig gespielte
     local lastH = c.last and tonumber(date("%H", c.last))
     local function dist(h)
         if not lastH then return 0 end
@@ -1327,11 +1330,11 @@ function L.RhythmProgress(db)
     local sug = {}
     for _, h in ipairs(p.hoursOnce) do sug[#sug + 1] = h end
     table.sort(sug, function(a, b)
-        local na, nb = hourScans[a] or 0, hourScans[b] or 0
-        if na ~= nb then return na > nb end
         local ya, yb = a < 7, b < 7
         if ya ~= yb then return yb end
         if dist(a) ~= dist(b) then return dist(a) < dist(b) end
+        local na, nb = hourScans[a] or 0, hourScans[b] or 0
+        if na ~= nb then return na > nb end
         return a < b
     end)
     p.suggest = {}

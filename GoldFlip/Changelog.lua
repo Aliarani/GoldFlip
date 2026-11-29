@@ -3,6 +3,12 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.4", items = {
+        "Scan-Abdeckung lesbarer: Ein rotes Kästchen mit X heißt \"noch zu wenig Daten\", ein grünes \"OK\" heißt "
+            .. "\"genug für ein Muster\". Mit der Maus darauf steht, welche Zeiten noch fehlen.",
+        "Vorschläge zum Nachscannen bevorzugen Zeiten tagsüber und nah an deinem letzten Scan, nicht mehr die Nacht.",
+        "Wochentage werden nur noch gelb markiert, wenn du an ihnen auch gescannt hast.",
+    } },
     { version = "1.29.3", items = {
         "Schadens-Procs (z. B. \"Chance, ... 64 bis 90 Feuerschaden\") werden jetzt grob eingerechnet: "
             .. "Durchschnittsschaden bei etwa 1,5 Auslösungen pro Minute. Solche Upgrades sind nicht mehr unsicher.",
