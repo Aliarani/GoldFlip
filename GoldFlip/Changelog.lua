@@ -3,6 +3,16 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.30.0", items = {
+        "Rhythmus neu berechnet: Uhrzeiten werden nur noch am selben Tag verglichen. Ein teurer Samstag "
+            .. "erscheint so nicht mehr als \"13 Uhr ist teuer\". Wochentage werden mit der Woche davor verglichen.",
+        "Ein Muster erscheint erst, wenn der Unterschied deutlich größer ist als die übliche Preisschwankung. "
+            .. "Keine vorläufigen Muster mehr mit Zufallswerten wie -50 % / +50 %.",
+        "Dafür: an einem Tag zu 2 Uhrzeiten scannen (z. B. mittags und abends), und das an 3 Tagen. "
+            .. "Die Scan-Abdeckung zeigt, was heute schon gescannt ist und was noch fehlt.",
+        "Die alten Rhythmus-Daten passen nicht zum neuen Modell und sind gesichert; die Scan-Abdeckung bleibt.",
+        "Snipes: Markt-Trend und Rhythmus wirken jetzt zusammen statt gegeneinander.",
+    } },
     { version = "1.29.6", items = {
         "Rhythmus: Messungen aus älteren Versionen gingen beim nächsten Scan verloren, sodass z. B. zwei Tage "
             .. "um 19 Uhr nur als einer zählten. Behoben; vorhandene Daten werden beim Einloggen einmalig repariert.",

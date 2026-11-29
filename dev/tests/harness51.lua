@@ -1,5 +1,6 @@
--- Leere Rhythmus-Liste erklärt konkret, woran es liegt: eine Uhrzeit allein (2 Tage, gleiche Zeit)
--- reicht nicht; Uhrzeiten bei verschiedenen Items reichen nicht; genug Daten, aber kein Unterschied.
+-- Leere Rhythmus-Liste erklärt konkret, woran es liegt (Modell 2): heute erst eine Uhrzeit; heute
+-- zwei Uhrzeiten (zählt ab morgen); Uhrzeiten bei verschiedenen Items; genug Daten, aber kein
+-- deutlicher Unterschied.
 local SP = arg[2]
 dofile(SP .. "/stubs.lua")
 function UnitClass() return "Paladin", "PALADIN", 2 end
@@ -16,42 +17,58 @@ local function rec(key, day, hour, price)
   local t = at(day, hour)
   L.RecordCoverage(d, t); L.RecordSeason(d, key, 300, price, 10, t)
 end
-local function show()
+local function show(day)
+  CLOCK = at(day, 22)
   d.finance.view = "RHYTHM"; d.finance.coverage = false
   GoldFlipFrame.tabs[7].scripts.OnClick(GoldFlipFrame.tabs[7])
-  return GoldFlipFrame.empty.text, #ns.L.SeasonRows(d)
+  return GoldFlipFrame.empty.text, #L.SeasonRows(d)
 end
 
--- 1) An zwei Tagen zur gleichen Zeit gescannt: nur 13 Uhr zählt
+-- 1) heute erst eine Uhrzeit
 d.coverage, d.season = {}, {}
-rec("300:0:0:0", 27, 13, 1000); rec("300:0:0:0", 28, 13, 1100)
-local text, n = show()
+rec("300:0:0:0", 27, 13, 1000)
+local text, n = show(27)
 print(text)
-assert(n == 0 and text:find("Zählt schon: 13 Uhr") and text:find("Eine Uhrzeit allein reicht nicht"), "eine Uhrzeit erklärt")
-local enough = ns.Market.RhythmHints(L.RhythmProgress(d))
-assert(not enough, "rotes X")
+assert(n == 0 and text:find("am selben Tag") and text:find("Heute erst um 13 Uhr"), "eine Uhrzeit erklärt")
 
--- 2) 13 Uhr zählt bei Item A, 15 Uhr bei Item B: noch kein Item mit 2 Uhrzeiten
+-- 2) heute zwei Uhrzeiten: zählt ab morgen
+rec("300:0:0:0", 27, 19, 1100)
+text = show(27)
+assert(text:find("Heute schon 13 und 19 Uhr: zählt ab deinem ersten Scan morgen"), text)
+
+-- 3) zwei Tage mit Vergleich, morgen der dritte
+rec("300:0:0:0", 28, 13, 1000); rec("300:0:0:0", 28, 19, 1100); rec("300:0:0:0", 29, 12, 1000)
+text = show(29)
+print(text)
+assert(text:find("Bisher 2 Tage mit 2 Uhrzeiten"), "Fortschritt")
+assert(not ns.Market.RhythmHints(L.RhythmProgress(d, at(29, 22))), "noch rotes X")
+
+-- 4) Uhrzeiten zählen bei verschiedenen Items
 d.coverage, d.season = {}, {}
-rec("300:0:0:0", 27, 13, 1000); rec("300:0:0:0", 28, 13, 1100)
-rec("301:0:0:0", 27, 15, 1000); rec("301:0:0:0", 28, 15, 1100)
-local pr = L.RhythmProgress(d)
+for day = 24, 26 do rec("300:0:0:0", day, 13, 1000); rec("300:0:0:0", day, 12, 1000) end
+for day = 24, 26 do rec("301:0:0:0", day, 15, 1000); rec("301:0:0:0", day, 16, 1000) end
+L.FinalizeSeasonDays(d, at(27, 12))
+local pr = L.RhythmProgress(d, at(27, 12))
+assert(#pr.hoursOk == 4 and pr.itemsReady == 2)
+d.season["300:0:0:0"].h[12] = nil; d.season["301:0:0:0"].h[16] = nil -- je Item nur noch eine Uhrzeit
+pr = L.RhythmProgress(d, at(27, 12))
 assert(#pr.hoursOk == 2 and pr.itemsReady == 0)
-local status
-enough, status = ns.Market.RhythmHints(pr)
+local enough, status = ns.Market.RhythmHints(pr)
 print(status)
 assert(not enough and status:find("verschiedenen Items") and #status < 90, "verschiedene Items: noch rot")
 
--- 3) Ein Item hat 13 und 15 Uhr, aber gleiche Preise: genug Daten, kein Rhythmus
+-- 5) genug Daten, aber kein deutlicher Unterschied
 d.coverage, d.season = {}, {}
-for _, day in ipairs({ 27, 28 }) do rec("300:0:0:0", day, 13, 1000); rec("300:0:0:0", day, 15, 1010) end
-text, n = show()
+for day = 24, 27 do rec("300:0:0:0", day, 13, 1000); rec("300:0:0:0", day, 19, 1010) end
+text, n = show(28)
+L.FinalizeSeasonDays(d, at(28, 12)); text, n = show(28)
 print(text)
-assert(n == 0 and text:find("1 Item hat genug Daten") and text:find("weniger als 5 %%"), "kein Unterschied erklärt")
+assert(n == 0 and text:find("1 Item hat genug Daten") and text:find("übliche Preisschwankung"), "kein Unterschied erklärt")
 
--- 4) Mit Unterschied erscheint das Item
+-- 6) mit deutlichem Unterschied erscheint das Item
 d.coverage, d.season = {}, {}
-for _, day in ipairs({ 27, 28 }) do rec("300:0:0:0", day, 13, 1000); rec("300:0:0:0", day, 15, 1300) end
-text, n = show()
+for day = 24, 27 do rec("300:0:0:0", day, 13, 1000); rec("300:0:0:0", day, 19, 1300) end
+L.FinalizeSeasonDays(d, at(28, 12))
+text, n = show(28)
 assert(n == 1, "Item mit Rhythmus erscheint")
 print("ALLE RHYTHMUS-LEER-TESTS OK")

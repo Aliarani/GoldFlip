@@ -544,39 +544,28 @@ function L.PriceSeries(db, key, days, t)
 end
 
 ---------------------------------------------------------------------------
--- Rhythmus: Preis und Angebot nach Uhrzeit und Wochentag
+-- Rhythmus: Preis und Angebot nach Uhrzeit und Wochentag (Modell 2, ab 1.30)
 ---------------------------------------------------------------------------
--- Für Handwerksmaterialien, Verbrauchsgüter und Reagenzien. Pro Item gibt es
--- 24 Stunden- und 7 Wochentags-Fächer mit gleitendem Mittel von Preis und
--- Angebotsmenge. Mehrere Scans innerhalb von 20 Minuten zählen nur einmal,
--- damit lange Sitzungen die Werte nicht verzerren.
+-- Für Handwerksmaterialien, Verbrauchsgüter und Reagenzien.
+-- Uhrzeit: Über den Tag sammelt jedes Item seine Preise je Stunde (s.day). Beim ersten Scan
+-- eines neuen Tages wird der Vortag ausgewertet: Jede Stunde bekommt ihren Abstand zum
+-- Tagesmedian (logarithmisch). Ein teurer Tag hebt alle Stunden gleich an und fällt so heraus;
+-- nur Tage mit mindestens 2 Uhrzeiten liefern einen Vergleich.
+-- Wochentag: Das Tagesniveau (um bekannte Uhrzeit-Effekte bereinigt) wird mit dem Median der
+-- Tage aus der Woche davor verglichen, damit Markttrends herausfallen.
+-- Fächer speichern Anzahl, Summe und Quadratsumme der Abweichungen. Ein Effekt gilt nur, wenn
+-- er deutlich größer ist als seine Unsicherheit. Jede Abweichung wird auf ±50 % gekappt, damit
+-- ein einzelnes Lockangebot nicht alles bestimmt. Mehrere Scans innerhalb von 20 Minuten zählen
+-- nur einmal.
 
 L.WEEKDAYS_SHORT = { [0] = "So", "Mo", "Di", "Mi", "Do", "Fr", "Sa" }
 local SEASON_CLASSES = { [0] = true, [5] = true, [7] = true } -- Verbrauch, Reagenz, Handwerk
 local MIN_GAP = 20 * 60
-local MIN_BUCKET = 2   -- so viele Messungen braucht ein Fach, um zu zählen
 
 function L.IsSeasonal(itemID)
     if not C_Item.GetItemInfoInstant then return false end
     local ok, _, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemID)
     return ok and SEASON_CLASSES[classID] == true
-end
-
--- d = an wie vielen verschiedenen Tagen das Fach gemessen wurde. Viele Scans in derselben
--- Stunde (Dauerscan) sind keine unabhängigen Messungen; ein Muster braucht mehrere Tage.
--- day = lokales Datum als Zahl (20261128). Ältere Daten speicherten den UTC-Tag (L.Day, ~20000):
--- dann wechselte der Tag um 1 Uhr nachts, und ein Scan um 0:30 zählte als eigener Tag.
--- Alte Werte werden beim nächsten Messen umgerechnet.
-local function Blend(b, price, qty, day)
-    if b.ld and b.ld < 1000000 then b.ld = tonumber(date("%Y%m%d", b.ld * 86400 + 43200)) end
-    -- Messungen aus Versionen ohne Tageszählung: mindestens ein (früherer) Tag, sonst gingen sie
-    -- beim nächsten Messen verloren und ein zweiter Tag zählte nur als erster
-    if not b.d and (b.n or 0) > 0 then b.d = 1 end
-    if day and b.ld ~= day then b.d, b.ld = (b.d or 0) + 1, day end
-    b.n = (b.n or 0) + 1
-    local a = math.max(1 / b.n, 0.15) -- erst Mittelwert, später gleitend
-    b.p = b.p and (b.p + (price - b.p) * a) or price
-    b.q = b.q and (b.q + (qty - b.q) * a) or qty
 end
 
 -- Mindestabstand zwischen zwei Aufzeichnungen, außer es hat eine neue Stunde begonnen:
@@ -587,165 +576,385 @@ local function TooSoon(last, t)
 end
 L.TooSoon = TooSoon
 
-function L.RecordSeason(db, key, itemID, price, qty, t)
-    if type(db.season) ~= "table" then db.season = {} end
-    if not L.IsSeasonal(itemID) then return false end
-    t = t or time()
-    local s = db.season[key]
-    if not s then
-        s = { all = {}, h = {}, w = {} }
-        db.season[key] = s
+do
+    local log, exp, sqrt, abs = math.log, math.exp, math.sqrt, math.abs
+    local CLAMP = log(1.5)        -- einzelne Preis-Abweichung höchstens ±50 %
+    local QCLAMP = log(4)         -- Angebotsmenge schwankt stärker: höchstens Faktor 4
+    local HOUR_MIN = 3            -- Tage mit Vergleich, ab denen eine Uhrzeit zählt
+    local DAY_MIN = 2             -- Wochen, ab denen ein Wochentag zählt
+    local MIN_EFFECT = log(1.03)  -- kleinere Unterschiede sind egal
+    local SIG = 2                 -- Effekt mindestens so viele Standardfehler
+    local MIN_SD = 0.03           -- Mindeststreuung, damit wenige gleiche Tage nicht "unendlich sicher" sind
+    local LEVEL_DAYS = 8          -- Vergleichsfenster für Wochentage
+    local LEVEL_MIN = 3           -- so viele frühere Tage braucht der Wochentags-Vergleich
+    local LEVEL_KEEP = 15         -- gemerkte Tagesniveaus
+    L.SEASON_HOUR_MIN, L.SEASON_DAY_MIN = HOUR_MIN, DAY_MIN
+
+    local function clamp(x)
+        if x > CLAMP then return CLAMP elseif x < -CLAMP then return -CLAMP end
+        return x
     end
-    if TooSoon(s.last, t) then return false end
-    s.last = t
-    -- Ausreißer (Fehlpreis, einzelnes Lockangebot) auf das Dreifache/Drittel des Schnitts begrenzen
-    if (s.all.n or 0) >= 3 and s.all.p and s.all.p > 0 then
-        price = math.max(s.all.p / 3, math.min(s.all.p * 3, price))
+    local function median(t)
+        local n = #t
+        if n == 0 then return nil end
+        local c = {}
+        for i = 1, n do c[i] = t[i] end
+        table.sort(c)
+        if n % 2 == 1 then return c[(n + 1) / 2] end
+        return (c[n / 2] + c[n / 2 + 1]) / 2
     end
-    local hour, wday = tonumber(date("%H", t)), tonumber(date("%w", t))
-    s.h[hour] = s.h[hour] or {}
-    s.w[wday] = s.w[wday] or {}
-    local day = tonumber(date("%Y%m%d", t)) -- lokales Datum, passend zu Stunde und Wochentag
-    Blend(s.all, price, qty, day)
-    Blend(s.h[hour], price, qty, day)
-    Blend(s.w[wday], price, qty, day)
-    return true
-end
+    local function qclamp(x)
+        if x > QCLAMP then return QCLAMP elseif x < -QCLAMP then return -QCLAMP end
+        return x
+    end
+    local function lq(q) return log(math.max(0, q or 0) + 1) end
 
-local MIN_EFFECT = 5 -- Prozent; kleinere Unterschiede gelten als Zufall
+    local function Add(b, dev, qdev)
+        b.n = (b.n or 0) + 1
+        b.s = (b.s or 0) + dev
+        b.ss = (b.ss or 0) + dev * dev
+        b.qs = (b.qs or 0) + qdev
+    end
 
--- Fach zählt: an mind. 2 verschiedenen Tagen gemessen und kein Ausreißer (mehr als das
--- Doppelte bzw. unter der Hälfte des Mittelpunkts: das ist Zufall im Angebot, kein Rhythmus)
-local MIN_DAYS = 2
-L.SEASON_MIN_DAYS = MIN_DAYS
-local function Usable(b, base)
-    if not b or (b.n or 0) < MIN_BUCKET or not b.p or (b.d or 1) < MIN_DAYS then return false end
-    if not base or base <= 0 then return true end
-    local r = b.p / base
-    return r >= 0.5 and r <= 2
-end
-L.SeasonUsable = Usable
+    -- Mittelwert (log), Standardfehler, deutlich?, Mengen-Mittelwert (log); nil bei zu wenig Tagen
+    local function Stats(b, need)
+        if type(b) ~= "table" or (b.n or 0) < need or not b.s then return nil end
+        local n = b.n
+        local mean = b.s / n
+        local var = n > 1 and math.max(0, ((b.ss or 0) - n * mean * mean) / (n - 1)) or 0
+        if var < MIN_SD * MIN_SD then var = MIN_SD * MIN_SD end
+        local se = sqrt(var / n)
+        local sig = abs(mean) >= MIN_EFFECT and abs(mean) >= SIG * se
+        return mean, se, sig, (b.qs or 0) / n
+    end
+    L.SeasonStats = Stats
 
--- Mittelpunkt über alle ausreichend gefüllten Fächer (jedes Fach zählt gleich,
--- damit Zeiten, zu denen du oft scannst, den Schnitt nicht verschieben). Für den
--- Preis der Median, damit ein Ausreißer-Fach den Maßstab nicht verschiebt.
-local function BucketBase(buckets, from, to)
-    local ps, sq, n = {}, 0, 0
-    for k = from, to do
-        local b = buckets[k]
-        if Usable(b) then
-            ps[#ps + 1] = b.p
-            sq, n = sq + (b.q or 0), n + 1
+    local function NewItem() return { v = 2, all = {}, h = {}, w = {}, lv = {} } end
+
+    -- Gesammelten Tag auswerten (beim ersten Scan des nächsten Tages oder beim Laden)
+    local function Finalize(s)
+        local day = s.day
+        s.day = nil
+        if type(day) ~= "table" or type(day.h) ~= "table" then return end
+        local hours = {}
+        for h, c in pairs(day.h) do
+            if type(c) == "table" and c.p and c.p > 0 then hours[#hours + 1] = h end
         end
-    end
-    if n == 0 then return nil end
-    table.sort(ps)
-    local med = n % 2 == 1 and ps[(n + 1) / 2] or (ps[n / 2] + ps[n / 2 + 1]) / 2
-    return med, sq / n, n
-end
-
-
--- Spanne der Abweichungen in Prozent (für "ist der Effekt echt?")
-local function EffectRange(buckets, from, to, base)
-    local lo, hi
-    for k = from, to do
-        local b = buckets[k]
-        if Usable(b, base) then
-            local dev = (b.p / base - 1) * 100
-            lo = (not lo or dev < lo) and dev or lo
-            hi = (not hi or dev > hi) and dev or hi
-        end
-    end
-    return lo and (hi - lo) or 0
-end
-
--- Erwarteter Preisfaktor zu einem Zeitpunkt (1 = wie im Schnitt), oder nil
-function L.SeasonFactor(db, key, t)
-    local s = db.season and db.season[key]
-    if not s or (s.all.n or 0) < 6 then return nil end
-    t = t or time()
-    local f, used = 1, false
-    local hBase, _, hN = BucketBase(s.h, 0, 23)
-    local hb = s.h[tonumber(date("%H", t))]
-    if hBase and hN >= 3 and Usable(hb, hBase)
-        and EffectRange(s.h, 0, 23, hBase) >= MIN_EFFECT then
-        f, used = f * hb.p / hBase, true
-    end
-    local wBase, _, wN = BucketBase(s.w, 0, 6)
-    local wb = s.w[tonumber(date("%w", t))]
-    if wBase and wN >= 3 and Usable(wb, wBase)
-        and EffectRange(s.w, 0, 6, wBase) >= MIN_EFFECT then
-        f, used = f * wb.p / wBase, true
-    end
-    if not used then return nil end
-    if f < 0.5 then f = 0.5 elseif f > 1.5 then f = 1.5 end
-    return f
-end
-
--- Auswertung für ein Item: Abweichung je Fach, beste Kauf- und Verkaufszeit
-function L.SeasonProfile(db, key, t)
-    local s = db.season and db.season[key]
-    if not s or not s.all.p then return nil end
-    local hBaseP, hBaseQ = BucketBase(s.h, 0, 23)
-    local wBaseP, wBaseQ = BucketBase(s.w, 0, 6)
-    local p = { avgPrice = hBaseP or s.all.p, avgQty = hBaseQ or s.all.q or 0, samples = s.all.n or 0,
-                hoursCovered = 0, daysCovered = 0 }
-    local function scan(buckets, from, to, outP, outQ, outN, avgP, avgQ)
-        avgP = avgP or s.all.p
-        avgQ = math.max(avgQ or s.all.q or 0, 1)
-        local lo, hi, loK, hiK, supK, supV, covered = nil, nil, nil, nil, nil, nil, 0
-        for k = from, to do
-            local b = buckets[k]
-            if Usable(b, avgP) then
-                covered = covered + 1
-                local dev = (b.p / avgP - 1) * 100
-                outP[#outP + 1] = dev
-                outQ[#outQ + 1] = ((b.q or 0) / avgQ - 1) * 100
-                outN[#outN + 1] = b
-                if not lo or dev < lo then lo, loK = dev, k end
-                if not hi or dev > hi then hi, hiK = dev, k end
-                if not supV or (b.q or 0) > supV then supV, supK = b.q or 0, k end
-            else
-                outP[#outP + 1] = false
-                outQ[#outQ + 1] = false
-                outN[#outN + 1] = false
+        if #hours == 0 then return end
+        table.sort(hours)
+        local lp, lqs = {}, {}
+        for i, h in ipairs(hours) do lp[i], lqs[i] = log(day.h[h].p), lq(day.h[h].q) end
+        if #hours >= 2 then
+            s.pd = (s.pd or 0) + 1 -- Tage mit Vergleich
+            local m, mq = median(lp), median(lqs)
+            for i, h in ipairs(hours) do
+                s.h[h] = s.h[h] or {}
+                Add(s.h[h], clamp(lp[i] - m), qclamp(lqs[i] - mq))
             end
         end
-        return lo, hi, loK, hiK, supK, covered
+        -- Tagesniveau, um bekannte Uhrzeit-Effekte bereinigt (sonst wäre ein Tag, an dem nur zur
+        -- billigen Uhrzeit gescannt wurde, ein "billiger Wochentag")
+        local adj = {}
+        for i, h in ipairs(hours) do
+            local mean, _, sig = Stats(s.h[h], HOUR_MIN)
+            adj[i] = lp[i] - ((sig and mean) or 0)
+        end
+        local level, qlevel = median(adj), median(lqs)
+        local t = day.t or 0
+        local ref, refq = {}, {}
+        for _, e in ipairs(s.lv) do
+            if e.t < t and t - e.t <= LEVEL_DAYS * 86400 then
+                ref[#ref + 1], refq[#refq + 1] = e.p, e.q
+            end
+        end
+        if #ref >= LEVEL_MIN and day.w then
+            s.w[day.w] = s.w[day.w] or {}
+            Add(s.w[day.w], clamp(level - median(ref)), qclamp(qlevel - median(refq)))
+        end
+        s.lv[#s.lv + 1] = { t = t, p = level, q = qlevel }
+        while #s.lv > LEVEL_KEEP do table.remove(s.lv, 1) end
     end
-    p.hourDev, p.hourQty, p.hourBuckets = {}, {}, {}
-    p.dayDev, p.dayQty, p.dayBuckets = {}, {}, {}
-    local hLo, hHi, hLoK, hHiK, hSup, hCov = scan(s.h, 0, 23, p.hourDev, p.hourQty, p.hourBuckets, hBaseP, hBaseQ)
-    local dLo, dHi, dLoK, dHiK, dSup, dCov = scan(s.w, 0, 6, p.dayDev, p.dayQty, p.dayBuckets, wBaseP, wBaseQ)
-    p.hoursCovered, p.daysCovered = hCov, dCov
-    -- Nur Effekte ab MIN_EFFECT Prozent Spanne gelten; sonst ist es Zufall
-    local hourReal = hCov >= 2 and hLo and (hHi - hLo) >= MIN_EFFECT
-    local dayReal = dCov >= 2 and dLo and (dHi - dLo) >= MIN_EFFECT
-    p.hourEffect, p.dayEffect = hourReal and true or false, dayReal and true or false
-    p.buyHour = hourReal and hLoK or nil
-    p.sellHour = hourReal and hHiK or nil
-    p.buyDay = dayReal and dLoK or nil
-    p.sellDay = dayReal and dHiK or nil
-    p.supplyHour = hourReal and hSup or nil
-    p.supplyDay = dayReal and dSup or nil
-    -- Bei wenigen Messzeiten stecken Uhrzeit und Wochentag in denselben Scans (z. B. nur
-    -- "Fr 15 Uhr" und "Sa 0 Uhr"): dann nur eine Sicht nehmen, sonst zählt der Effekt doppelt
-    if hourReal and dayReal and (hCov < 3 or dCov < 3) then
-        if dCov > hCov then hourReal = false else dayReal = false end
+    L.SeasonFinalize = Finalize
+
+    function L.RecordSeason(db, key, itemID, price, qty, t)
+        if type(db.season) ~= "table" then db.season = {} end
+        if not L.IsSeasonal(itemID) then return false end
+        if not price or price <= 0 then return false end
+        t = t or time()
+        local s = db.season[key]
+        if type(s) ~= "table" or s.v ~= 2 then
+            s = NewItem()
+            db.season[key] = s
+        end
+        if TooSoon(s.last, t) then return false end
+        s.last = t
+        qty = qty or 0
+        local a = s.all
+        -- Ausreißer (Fehlpreis, einzelnes Lockangebot) auf das Dreifache/Drittel des Schnitts begrenzen
+        if (a.n or 0) >= 3 and a.p and a.p > 0 then
+            price = math.max(a.p / 3, math.min(a.p * 3, price))
+        end
+        a.n = (a.n or 0) + 1
+        local k = math.max(1 / a.n, 0.15) -- erst Mittelwert, später gleitend
+        a.p = a.p and (a.p + (price - a.p) * k) or price
+        a.q = a.q and (a.q + (qty - a.q) * k) or qty
+        local d = tonumber(date("%Y%m%d", t)) -- lokales Datum
+        if s.day and s.day.d ~= d then Finalize(s) end
+        if not s.day then s.day = { d = d, t = t, w = tonumber(date("%w", t)), h = {} } end
+        local hour = tonumber(date("%H", t))
+        local c = s.day.h[hour]
+        if c then
+            c.n = c.n + 1
+            c.p = c.p + (price - c.p) / c.n
+            c.q = c.q + (qty - c.q) / c.n
+        else
+            s.day.h[hour] = { p = price, q = qty, n = 1 }
+        end
+        return true
+    end
+
+    -- Tage, die nicht mehr heute sind, auswerten (beim Laden: der nächste Scan des Items kann
+    -- lange auf sich warten lassen)
+    function L.FinalizeSeasonDays(db, t)
+        local today = tonumber(date("%Y%m%d", t or time()))
+        local n = 0
+        for _, s in pairs(db.season or {}) do
+            if type(s) == "table" and s.v == 2 and s.day and s.day.d ~= today then
+                Finalize(s)
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    -- Erwarteter Preisfaktor zu einem Zeitpunkt (1 = wie im Schnitt), nur aus deutlichen Effekten
+    function L.SeasonFactor(db, key, t)
+        local s = db.season and db.season[key]
+        if type(s) ~= "table" or s.v ~= 2 then return nil end
+        t = t or time()
+        local f, used = 0, false
+        local hm, _, hsig = Stats(s.h[tonumber(date("%H", t))], HOUR_MIN)
+        if hsig then f, used = f + hm, true end
+        local wm, _, wsig = Stats(s.w[tonumber(date("%w", t))], DAY_MIN)
+        if wsig then f, used = f + wm, true end
+        if not used then return nil end
+        f = exp(f)
+        if f < 0.5 then f = 0.5 elseif f > 1.5 then f = 1.5 end
+        return f
+    end
+
+    local function ScanBuckets(buckets, from, to, need, avgP, avgQ, outP, outQ, outB)
+        local lo, hi, loK, hiK, supK, supV, covered, real = nil, nil, nil, nil, nil, nil, 0, false
+        for k = from, to do
+            local mean, se, sig, qm = Stats(buckets[k], need)
+            if mean then
+                covered = covered + 1
+                outP[#outP + 1] = (exp(mean) - 1) * 100
+                outQ[#outQ + 1] = (exp(qm) - 1) * 100
+                outB[#outB + 1] = { p = avgP * exp(mean), q = math.max(0, (avgQ + 1) * exp(qm) - 1),
+                                    n = buckets[k].n, sig = sig, se = se, mean = mean }
+                if sig then real = true end
+                if not lo or mean < lo then lo, loK = mean, k end
+                if not hi or mean > hi then hi, hiK = mean, k end
+                if not supV or qm > supV then supV, supK = qm, k end
+            else
+                outP[#outP + 1], outQ[#outQ + 1], outB[#outB + 1] = false, false, false
+            end
+        end
+        return lo, hi, loK, hiK, supK, covered, real
+    end
+
+    -- Auswertung für ein Item: Abweichung je Fach, beste Kauf- und Verkaufszeit
+    function L.SeasonProfile(db, key, t)
+        local s = db.season and db.season[key]
+        if type(s) ~= "table" or s.v ~= 2 or not s.all.p then return nil end
+        local avgP, avgQ = s.all.p, s.all.q or 0
+        if #s.lv > 0 then -- Preisniveau der letzten Tage statt gleitendem Schnitt aller Scans
+            local ps, qs = {}, {}
+            for i = math.max(1, #s.lv - 6), #s.lv do ps[#ps + 1], qs[#qs + 1] = s.lv[i].p, s.lv[i].q end
+            avgP, avgQ = exp(median(ps)), math.max(0, exp(median(qs)) - 1)
+        end
+        local p = { avgPrice = avgP, avgQty = avgQ, samples = s.all.n or 0,
+                    hourDev = {}, hourQty = {}, hourBuckets = {}, dayDev = {}, dayQty = {}, dayBuckets = {} }
+        local hLo, hHi, hLoK, hHiK, hSup, hCov, hReal =
+            ScanBuckets(s.h, 0, 23, HOUR_MIN, avgP, avgQ, p.hourDev, p.hourQty, p.hourBuckets)
+        local dLo, dHi, dLoK, dHiK, dSup, dCov, dReal =
+            ScanBuckets(s.w, 0, 6, DAY_MIN, avgP, avgQ, p.dayDev, p.dayQty, p.dayBuckets)
+        p.hoursCovered, p.daysCovered = hCov, dCov
+        local hourReal = hCov >= 2 and hReal
+        local dayReal = dCov >= 2 and dReal
         p.hourEffect, p.dayEffect = hourReal and true or false, dayReal and true or false
-        if not hourReal then p.buyHour, p.sellHour, p.supplyHour = nil, nil, nil end
-        if not dayReal then p.buyDay, p.sellDay, p.supplyDay = nil, nil, nil end
+        if hourReal then
+            p.buyHour, p.sellHour, p.supplyHour = hLoK, hHiK, hSup
+            p.hourDays = math.min(s.h[hLoK].n, s.h[hHiK].n)
+        end
+        if dayReal then
+            p.buyDay, p.sellDay, p.supplyDay = dLoK, dHiK, dSup
+            p.dayWeeks = math.min(s.w[dLoK].n, s.w[dHiK].n)
+        end
+        -- Ersparnis/Aufschlag: Uhrzeit- und Wochentags-Effekt zusammen (multiplikativ)
+        local buyF = exp((hourReal and hLo or 0) + (dayReal and dLo or 0))
+        local sellF = exp((hourReal and hHi or 0) + (dayReal and dHi or 0))
+        p.buyPct = (buyF - 1) * 100
+        p.sellPct = (sellF - 1) * 100
+        p.spread = (sellF / buyF - 1) * 100
+        local f = L.SeasonFactor(db, key, t)
+        p.nowPct = f and (f - 1) * 100 or nil
+        return p
     end
-    -- Ersparnis/Aufschlag: Stunden- und Tageseffekt zusammen (als Faktoren, nicht addiert)
-    local buyF = (1 + (hourReal and hLo or 0) / 100) * (1 + (dayReal and dLo or 0) / 100)
-    local sellF = (1 + (hourReal and hHi or 0) / 100) * (1 + (dayReal and dHi or 0) / 100)
-    p.buyPct = (buyF - 1) * 100
-    p.sellPct = (sellF - 1) * 100
-    -- Unterschied: so viel teurer ist das Item zur teuren Zeit als zur günstigen
-    p.spread = buyF > 0 and (sellF / buyF - 1) * 100 or 0
-    local f = L.SeasonFactor(db, key, t)
-    p.nowPct = f and (f - 1) * 100 or nil
-    return p
+
+    -- Zeilen für die Rhythmus-Ansicht: nur Items mit deutlichem Muster
+    function L.SeasonRows(db, t)
+        local out = {}
+        for key in pairs(db.season or {}) do
+            local p = L.SeasonProfile(db, key, t)
+            if p and (p.hourEffect or p.dayEffect) then
+                out[#out + 1] = {
+                    seasonRow = true, key = key, itemID = tonumber(string.match(key, "^(%d+)")),
+                    preliminary = false,
+                    profile = p, spread = p.spread, buyPct = p.buyPct, sellPct = p.sellPct,
+                    price = p.avgPrice, hourDays = p.hourDays, dayWeeks = p.dayWeeks,
+                    buyLabel = L.TimeLabel(p.buyDay, p.buyHour), sellLabel = L.TimeLabel(p.sellDay, p.sellHour),
+                }
+            end
+        end
+        return out
+    end
+
+    -----------------------------------------------------------------------
+    -- Speicherformat "2|last|all|day|lv|h|w"
+    --   all = n,p,q   day = datum,t,wtag:h=p/q/n,...   lv = t=p/q,...
+    --   h/w = Fächer n,s,ss,qs mit ";" getrennt (24 bzw. 7)
+    -----------------------------------------------------------------------
+    local function num(v)
+        local str = string.format("%.4f", v or 0)
+        str = string.gsub(str, "0+$", "")
+        str = string.gsub(str, "%.$", "")
+        if str == "-0" then str = "0" end
+        return str
+    end
+    local function EncB(b)
+        if type(b) ~= "table" or not b.n or b.n <= 0 or not b.s then return "" end
+        return string.format("%d,%s,%s,%s", b.n, num(b.s), num(b.ss), num(b.qs))
+    end
+    local function DecB(str)
+        local n, a, b, c = string.match(str or "", "^(%d+),(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+        if not n then return nil end
+        return { n = tonumber(n), s = tonumber(a), ss = tonumber(b), qs = tonumber(c) }
+    end
+
+    function L.EncodeSeason(s)
+        local all = s.all or {}
+        local allS = all.n and string.format("%d,%d,%s", all.n, math.floor((all.p or 0) + 0.5), num(all.q)) or ""
+        if all.n and s.pd then allS = allS .. "," .. s.pd end
+        local dayS = ""
+        if type(s.day) == "table" and s.day.d then
+            local hs = {}
+            for h = 0, 23 do
+                local c = s.day.h and s.day.h[h]
+                if c then hs[#hs + 1] = string.format("%d=%d/%s/%d", h, math.floor(c.p + 0.5), num(c.q), c.n or 1) end
+            end
+            dayS = string.format("%d,%d,%d:%s", s.day.d, s.day.t or 0, s.day.w or 0, table.concat(hs, ","))
+        end
+        local lvs = {}
+        for _, e in ipairs(s.lv or {}) do lvs[#lvs + 1] = string.format("%d=%s/%s", e.t, num(e.p), num(e.q)) end
+        local h, w = {}, {}
+        for k = 0, 23 do h[k + 1] = EncB(s.h and s.h[k]) end
+        for k = 0, 6 do w[k + 1] = EncB(s.w and s.w[k]) end
+        return string.format("2|%d|%s|%s|%s|%s|%s", s.last or 0, allS, dayS, table.concat(lvs, ","),
+            table.concat(h, ";"), table.concat(w, ";"))
+    end
+
+    local function Split(str, out, first)
+        local k = first
+        for part in string.gmatch((str or "") .. ";", "([^;]*);") do
+            out[k] = DecB(part)
+            k = k + 1
+        end
+    end
+
+    -- Daten im alten Modell (1.x bis 1.29) ergeben nil; sie werden beim Laden gesichert.
+    function L.DecodeSeason(v)
+        if type(v) == "table" then
+            if v.v ~= 2 then return nil end
+            if type(v.all) ~= "table" then v.all = {} end
+            if type(v.h) ~= "table" then v.h = {} end
+            if type(v.w) ~= "table" then v.w = {} end
+            if type(v.lv) ~= "table" then v.lv = {} end
+            return v
+        end
+        if type(v) ~= "string" then return nil end
+        local last, all, day, lv, hs, ws = string.match(v, "^2|(%d+)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
+        if not last then return nil end
+        local s = NewItem()
+        last = tonumber(last)
+        if last and last > 0 then s.last = last end
+        local n, p, q, pd = string.match(all, "^(%d+),(%-?%d+),(%-?[%d%.]+),?(%d*)$")
+        if n then s.all = { n = tonumber(n), p = tonumber(p), q = tonumber(q) } end
+        if pd and pd ~= "" then s.pd = tonumber(pd) end
+        local d, t, wd, hours = string.match(day, "^(%d+),(%d+),(%d+):(.*)$")
+        if d then
+            s.day = { d = tonumber(d), t = tonumber(t), w = tonumber(wd), h = {} }
+            for h, cp, cq, cn in string.gmatch(hours, "(%d+)=(%d+)/(%-?[%d%.]+)/(%d+)") do
+                s.day.h[tonumber(h)] = { p = tonumber(cp), q = tonumber(cq), n = tonumber(cn) }
+            end
+        end
+        for et, ep, eq in string.gmatch(lv, "(%d+)=(%-?[%d%.]+)/(%-?[%d%.]+)") do
+            s.lv[#s.lv + 1] = { t = tonumber(et), p = tonumber(ep), q = tonumber(eq) }
+        end
+        Split(hs, s.h, 0)
+        Split(ws, s.w, 0)
+        s.h[24], s.w[7] = nil, nil
+        return s
+    end
+
+    -- Stammt v aus dem alten Modell (dann wird es gesichert statt verworfen)?
+    function L.IsOldSeason(v)
+        if type(v) == "string" then return string.sub(v, 1, 2) ~= "2|" end
+        return type(v) == "table" and v.v ~= 2
+    end
+
+    local function MergeB(a, b)
+        if type(b) ~= "table" or not b.n then return a end
+        if type(a) ~= "table" or not a.n then return { n = b.n, s = b.s, ss = b.ss, qs = b.qs } end
+        return { n = a.n + b.n, s = (a.s or 0) + (b.s or 0), ss = (a.ss or 0) + (b.ss or 0), qs = (a.qs or 0) + (b.qs or 0) }
+    end
+
+    -- b in a einrechnen (Fächer addieren sich, Tagesniveaus nach Zeit zusammengeführt)
+    function L.MergeSeason(a, b)
+        if not a then return b end
+        if not b then return a end
+        local aa, ba = a.all or {}, b.all or {}
+        local n = (aa.n or 0) + (ba.n or 0)
+        if n > 0 then
+            a.all = { n = n, p = ((aa.p or 0) * (aa.n or 0) + (ba.p or 0) * (ba.n or 0)) / n,
+                      q = ((aa.q or 0) * (aa.n or 0) + (ba.q or 0) * (ba.n or 0)) / n }
+        end
+        for k = 0, 23 do a.h[k] = MergeB(a.h[k], b.h[k]) end
+        for k = 0, 6 do a.w[k] = MergeB(a.w[k], b.w[k]) end
+        local seen = {}
+        for _, e in ipairs(a.lv) do seen[e.t] = true end
+        for _, e in ipairs(b.lv or {}) do if not seen[e.t] then a.lv[#a.lv + 1] = e end end
+        if b.day then
+            if a.day and a.day.d == b.day.d then
+                for h, c in pairs(b.day.h) do if not a.day.h[h] then a.day.h[h] = c end end
+            elseif not a.day or b.day.d > a.day.d then
+                if a.day then Finalize(a) end
+                a.day = b.day
+            else
+                local keep = a.day -- b ist älter: zuerst auswerten
+                a.day = b.day
+                Finalize(a)
+                a.day = keep
+            end
+        end
+        table.sort(a.lv, function(x, y) return x.t < y.t end)
+        while #a.lv > LEVEL_KEEP do table.remove(a.lv, 1) end
+        if a.pd or b.pd then a.pd = (a.pd or 0) + (b.pd or 0) end
+        local last = math.max(a.last or 0, b.last or 0)
+        a.last = last > 0 and last or nil
+        return a
+    end
 end
 
 local function TimeLabel(day, hour)
@@ -755,28 +964,6 @@ local function TimeLabel(day, hour)
     return table.concat(parts, " ")
 end
 L.TimeLabel = TimeLabel
-
--- Zeilen für die Rhythmus-Ansicht (nur Items mit genug Daten)
-function L.SeasonRows(db, t)
-    local out = {}
-    for key in pairs(db.season or {}) do
-        local p = L.SeasonProfile(db, key, t)
-        -- solide: genug Messungen und Fächer; vorläufig: erste Hinweise, werden mit
-        -- jedem weiteren Scan genauer (für Snipes zählen nur solide Muster)
-        local solid = p and (p.hoursCovered >= 3 or p.daysCovered >= 3) and p.samples >= 6
-        local early = p and (p.hoursCovered >= 2 or p.daysCovered >= 2) and p.samples >= 3
-        if p and (solid or early) and (p.hourEffect or p.dayEffect) then
-            out[#out + 1] = {
-                seasonRow = true, key = key, itemID = tonumber(string.match(key, "^(%d+)")),
-                preliminary = not solid,
-                profile = p, spread = p.spread, buyPct = p.buyPct, sellPct = p.sellPct,
-                price = p.avgPrice,
-                buyLabel = TimeLabel(p.buyDay, p.buyHour), sellLabel = TimeLabel(p.sellDay, p.sellHour),
-            }
-        end
-    end
-    return out
-end
 
 ---------------------------------------------------------------------------
 -- Realm und Fraktion: getrennte Daten
@@ -905,84 +1092,6 @@ local RHYTHM_ADDON = "GoldFlip_Rhythmus"
 L.RHYTHM_ADDON = RHYTHM_ADDON
 local rhythm = { store = nil, key = nil, file = false }
 
-local function FmtNum(v)
-    local str = string.format("%.1f", v or 0)
-    return (string.gsub(str, "%.0$", ""))
-end
-
-local function EncBucket(b)
-    if type(b) ~= "table" or not b.n or b.n <= 0 or not b.p then return "" end
-    local out = string.format("%d,%d,%s", b.n, math.floor(b.p + 0.5), FmtNum(b.q))
-    if b.d then out = out .. string.format(",%d,%d", b.d, b.ld or 0) end
-    return out
-end
-
-local function DecBucket(str)
-    local n, p, q, rest = string.match(str or "", "^(%d+),(%-?%d+),(%-?[%d%.]+)(.*)$")
-    if not n then return nil end
-    local b = { n = tonumber(n), p = tonumber(p), q = tonumber(q) }
-    local d, ld = string.match(rest, "^,(%d+),(%d+)$")
-    if d then b.d, b.ld = tonumber(d), tonumber(ld) end
-    if ld == "0" then b.ld = nil end
-    return b
-end
-
-function L.EncodeSeason(s)
-    local h, w = {}, {}
-    for k = 0, 23 do h[k + 1] = EncBucket(s.h and s.h[k]) end
-    for k = 0, 6 do w[k + 1] = EncBucket(s.w and s.w[k]) end
-    return string.format("1|%d|%s|%s|%s", s.last or 0, EncBucket(s.all), table.concat(h, ";"), table.concat(w, ";"))
-end
-
-local function SplitBuckets(str, out, first)
-    local k = first
-    for part in string.gmatch((str or "") .. ";", "([^;]*);") do
-        out[k] = DecBucket(part)
-        k = k + 1
-    end
-end
-
--- Auch alte Tabellen werden angenommen (Daten aus früheren Versionen)
-function L.DecodeSeason(v)
-    if type(v) == "table" then
-        if type(v.all) ~= "table" then v.all = {} end
-        if type(v.h) ~= "table" then v.h = {} end
-        if type(v.w) ~= "table" then v.w = {} end
-        return v
-    end
-    if type(v) ~= "string" then return nil end
-    local ver, last, all, hs, ws = string.match(v, "^(%d+)|(%d+)|([^|]*)|([^|]*)|([^|]*)$")
-    if not ver then return nil end
-    local s = { all = DecBucket(all) or {}, h = {}, w = {} }
-    last = tonumber(last)
-    if last and last > 0 then s.last = last end
-    SplitBuckets(hs, s.h, 0)
-    SplitBuckets(ws, s.w, 0)
-    s.h[24], s.w[7] = nil, nil
-    return s
-end
-
-local function MergeBucket(a, b)
-    if type(b) ~= "table" or not b.n or not b.p then return a end
-    if type(a) ~= "table" or not a.n or not a.p then return { n = b.n, p = b.p, q = b.q, d = b.d, ld = b.ld } end
-    local n = a.n + b.n
-    local d = (a.d or b.d) and math.max(a.d or 0, b.d or 0) or nil
-    local ld = (a.ld or b.ld) and math.max(a.ld or 0, b.ld or 0) or nil
-    return { n = n, p = (a.p * a.n + b.p * b.n) / n, q = ((a.q or 0) * a.n + (b.q or 0) * b.n) / n, d = d, ld = ld }
-end
-
--- b in a einrechnen (gewichtet nach Zahl der Messungen)
-function L.MergeSeason(a, b)
-    if not a then return b end
-    if not b then return a end
-    a.all = MergeBucket(a.all, b.all) or {}
-    for k = 0, 23 do a.h[k] = MergeBucket(a.h[k], b.h[k]) end
-    for k = 0, 6 do a.w[k] = MergeBucket(a.w[k], b.w[k]) end
-    local last = math.max(a.last or 0, b.last or 0)
-    a.last = last > 0 and last or nil
-    return a
-end
-
 -- Abdeckung: 168 Zahlen (So 0 Uhr ... Sa 23 Uhr)
 function L.EncodeCoverage(c)
     c = c or {}
@@ -1058,78 +1167,77 @@ local function StoreRealm(store, key)
     return r
 end
 
--- Rhythmus eines Realms (Tabelle key -> Item) in die Ablage einrechnen
+-- Rhythmus eines Realms (Tabelle key -> Item) in die Ablage einrechnen. Daten aus dem alten
+-- Modell (bis 1.29) passen nicht dazu und werden nur gesichert (r.seasonOld).
 local function MergeIntoStore(store, key, season, coverage)
     local r = StoreRealm(store, key)
+    local n, old = 0, 0
     for item, v in pairs(season or {}) do
-        local add = L.DecodeSeason(v)
-        if add then
-            local merged = L.MergeSeason(L.DecodeSeason(r.season[item]), add)
-            r.season[item] = L.EncodeSeason(merged)
+        if L.IsOldSeason(v) then
+            if type(r.seasonOld) ~= "table" then r.seasonOld = {} end
+            if r.seasonOld[item] == nil then r.seasonOld[item] = v end
+            r.oldSavedAt = r.oldSavedAt or time()
+            old = old + 1
+        else
+            local add = L.DecodeSeason(v)
+            if add then
+                local merged = L.MergeSeason(L.DecodeSeason(r.season[item]), add)
+                r.season[item] = L.EncodeSeason(merged)
+                n = n + 1
+            end
         end
     end
     if coverage then
         r.coverage = L.EncodeCoverage(L.MergeCoverage(L.DecodeCoverage(r.coverage), L.DecodeCoverage(coverage)))
     end
+    return n, old
 end
 
--- Alles, was noch an anderer Stelle liegt, in die Ablage holen (einmalig je Quelle)
+-- Alles, was noch an anderer Stelle liegt, in die Ablage holen (einmalig je Quelle).
+-- Rückgabe: übernommene Items, gesicherte Items im alten Modell
 function L.MigrateRhythm(db, store, isFile)
-    local moved = 0
+    local moved, oldN = 0, 0
+    local function add(n, o) moved, oldN = moved + n, oldN + o end
     if type(db.realms) == "table" then
         for key, r in pairs(db.realms) do
             if type(r.season) == "table" or type(r.coverage) == "table" then
-                for _ in pairs(r.season or {}) do moved = moved + 1 end
-                MergeIntoStore(store, key, r.season, r.coverage)
+                add(MergeIntoStore(store, key, r.season, r.coverage))
                 r.season, r.coverage = nil, nil
             end
         end
     end
     if isFile and type(db.rhythmFallback) == "table" and type(db.rhythmFallback.realms) == "table" then
         for key, r in pairs(db.rhythmFallback.realms) do
-            for _ in pairs(r.season or {}) do moved = moved + 1 end
-            MergeIntoStore(store, key, r.season, r.coverage)
+            add(MergeIntoStore(store, key, r.season, r.coverage))
         end
         db.rhythmFallback = nil
     end
-    return moved
+    return moved, oldN
 end
 
+-- Rückgabe: Zahl der Items im alten Modell, die gerade gesichert wurden (Umstellung auf 1.30)
 function L.BindRhythm(db, store, key, isFile)
     local r = StoreRealm(store, key)
-    local season = {}
-    for item, v in pairs(r.season) do season[item] = L.DecodeSeason(v) end
+    local season, old = {}, 0
+    for item, v in pairs(r.season) do
+        if L.IsOldSeason(v) then
+            if type(r.seasonOld) ~= "table" then r.seasonOld = {} end
+            r.seasonOld[item] = v
+            old = old + 1
+        else
+            season[item] = L.DecodeSeason(v)
+        end
+    end
+    if old > 0 then
+        for item in pairs(r.seasonOld) do r.season[item] = nil end
+        r.oldSavedAt = r.oldSavedAt or time()
+    end
+    r.dayFix = nil -- Merker der Reparatur aus 1.29.6, im neuen Modell überflüssig
     db.season = season
     db.coverage = L.DecodeCoverage(r.coverage)
     rhythm.store, rhythm.key, rhythm.file = store, key, isFile and true or false
-    if not r.dayFix then
-        L.RepairSeasonDays(season, db.coverage)
-        r.dayFix = 1
-    end
-end
-
--- Einmalige Reparatur (1.29.6): Fächer, deren erste Messung aus einer Version ohne Tageszählung
--- stammte, zählten nach der zweiten Messung nur 1 Tag. Wurde die Stunde laut Abdeckung an
--- mehreren Wochentagen gescannt, waren es verschiedene Tage.
-function L.RepairSeasonDays(season, coverage)
-    local wk = {}
-    for w = 0, 6 do
-        for h = 0, 23 do
-            if coverage and coverage[w] and (coverage[w][h] or 0) > 0 then wk[h] = (wk[h] or 0) + 1 end
-        end
-    end
-    local fixed = 0
-    for _, s in pairs(season or {}) do
-        if type(s) == "table" and type(s.h) == "table" then
-            for h, b in pairs(s.h) do
-                if type(b) == "table" and (b.n or 0) >= 2 and (b.d or 1) <= 1 and (wk[h] or 0) >= 2 then
-                    b.d = math.min(b.n, wk[h])
-                    fixed = fixed + 1
-                end
-            end
-        end
-    end
-    return fixed
+    L.FinalizeSeasonDays(db)
+    return old
 end
 
 -- Vorläufig, bis Realm und Fraktion bekannt sind (wird nicht gespeichert)
@@ -1302,32 +1410,39 @@ function L.Coverage(db)
     return grid, covered, gaps
 end
 
--- Fortschritt zum Rhythmus, bezogen auf deine Spielzeiten: Welche Uhrzeiten und Wochentage
--- haben schon Messungen an 2 verschiedenen Tagen (zählen), welche erst an einem (nochmal
--- scannen lohnt)? Spielzeiten = Uhrzeiten, zu denen du schon einmal gescannt hast; es werden
--- nie Zeiten vorgeschlagen, zu denen du nicht online warst.
--- Die Tage stammen aus den Rhythmus-Fächern der Items (b.d), das Maximum über alle Items.
-function L.RhythmProgress(db)
+-- Fortschritt zum Rhythmus, bezogen auf deine Spielzeiten. Eine Uhrzeit zählt, wenn sie an
+-- SEASON_HOUR_MIN Tagen zusammen mit einer anderen Uhrzeit desselben Tages gescannt wurde
+-- (Maximum über alle Items); ein Wochentag, wenn er in SEASON_DAY_MIN Wochen mit der Woche davor
+-- verglichen wurde. Spielzeiten = Uhrzeiten, zu denen du schon einmal gescannt hast; es werden
+-- nie Zeiten vorgeschlagen, zu denen du nicht online warst. Der heutige Tag wird erst beim
+-- ersten Scan am nächsten Tag ausgewertet und zählt hier gesondert (todayHours).
+function L.RhythmProgress(db, t)
+    local HOUR_MIN, DAY_MIN = L.SEASON_HOUR_MIN, L.SEASON_DAY_MIN
     local hourD, dayD = {}, {}
-    -- itemsReady: Items, die selbst 2 Uhrzeiten oder 2 Wochentage haben (nur die können ein
-    -- Muster zeigen; zählt 13 Uhr bei Item A und 15 Uhr bei Item B, reicht das noch nicht)
-    local itemsReady = 0
+    local itemsReady, todayHours, todayH, pairDays = 0, 0, {}, 0
+    local today = tonumber(date("%Y%m%d", t or time()))
     for _, s in pairs(db.season or {}) do
-        if type(s) == "table" then
+        if type(s) == "table" and s.v == 2 then
             local nh, nw = 0, 0
             for h, b in pairs(s.h or {}) do
                 if type(b) == "table" and b.n then
-                    hourD[h] = math.max(hourD[h] or 0, b.d or 1)
-                    if Usable(b) then nh = nh + 1 end
+                    hourD[h] = math.max(hourD[h] or 0, b.n)
+                    if b.n >= HOUR_MIN then nh = nh + 1 end
                 end
             end
             for w, b in pairs(s.w or {}) do
                 if type(b) == "table" and b.n then
-                    dayD[w] = math.max(dayD[w] or 0, b.d or 1)
-                    if Usable(b) then nw = nw + 1 end
+                    dayD[w] = math.max(dayD[w] or 0, b.n)
+                    if b.n >= DAY_MIN then nw = nw + 1 end
                 end
             end
             if nh >= 2 or nw >= 2 then itemsReady = itemsReady + 1 end
+            if (s.pd or 0) > pairDays then pairDays = s.pd end
+            if type(s.day) == "table" and s.day.d == today then
+                local c = 0
+                for h in pairs(s.day.h or {}) do c = c + 1; todayH[h] = true end
+                if c > todayHours then todayHours = c end
+            end
         end
     end
     local c = db.coverage or {}
@@ -1341,28 +1456,28 @@ function L.RhythmProgress(db)
             end
         end
     end
-    -- "gespielt" (gelb markierbar) nur, was auch im Raster zu sehen ist; die Item-Fächer allein
-    -- zählen nur, wenn es noch gar keine Abdeckung gibt (z. B. ältere Daten)
-    local hasCover = next(hourScans) ~= nil
-    local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {}, itemsReady = itemsReady }
+    local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {}, itemsReady = itemsReady,
+                hourDays = hourD, dayWeeks = dayD, todayHours = todayHours, todayList = {},
+                hourMin = HOUR_MIN, dayMin = DAY_MIN, pairDays = pairDays }
     for h = 0, 23 do
-        local played = (hourScans[h] or 0) > 0 or (not hasCover and (hourD[h] or 0) > 0)
+        if todayH[h] then p.todayList[#p.todayList + 1] = h end
+        local played = (hourScans[h] or 0) > 0 or (hourD[h] or 0) > 0 or todayH[h]
         if played then p.playHours[#p.playHours + 1] = h end
-        if (hourD[h] or 0) >= MIN_DAYS then
+        if (hourD[h] or 0) >= HOUR_MIN then
             p.hoursOk[#p.hoursOk + 1] = h
         elseif played then
             p.hoursOnce[#p.hoursOnce + 1] = h
         end
     end
     for _, w in ipairs({ 1, 2, 3, 4, 5, 6, 0 }) do -- Mo bis So
-        if (dayD[w] or 0) >= MIN_DAYS then
+        if (dayD[w] or 0) >= DAY_MIN then
             p.daysOk[#p.daysOk + 1] = w
-        elseif (dayScans[w] or 0) > 0 or (not hasCover and (dayD[w] or 0) > 0) then
+        elseif (dayScans[w] or 0) > 0 or (dayD[w] or 0) > 0 then
             p.daysOnce[#p.daysOnce + 1] = w
         end
     end
-    -- Vorschlag: Uhrzeiten mit nur einem Tag; zuerst tagsüber (ab 7 Uhr) statt nachts, dann nah
-    -- an deinem letzten Scan (da bist du typischerweise online), dann häufig gespielte
+    -- Vorschlag: Uhrzeiten, die noch nicht zählen; zuerst tagsüber (ab 7 Uhr) statt nachts, dann
+    -- schon weiter fortgeschrittene, dann nah an deinem letzten Scan, dann häufig gespielte
     local lastH = c.last and tonumber(date("%H", c.last))
     local function dist(h)
         if not lastH then return 0 end
@@ -1374,6 +1489,8 @@ function L.RhythmProgress(db)
     table.sort(sug, function(a, b)
         local ya, yb = a < 7, b < 7
         if ya ~= yb then return yb end
+        local da, db_ = hourD[a] or 0, hourD[b] or 0
+        if da ~= db_ then return da > db_ end
         if dist(a) ~= dist(b) then return dist(a) < dist(b) end
         local na, nb = hourScans[a] or 0, hourScans[b] or 0
         if na ~= nb then return na > nb end

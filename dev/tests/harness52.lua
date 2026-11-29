@@ -1,5 +1,5 @@
--- Fächer ohne Tageszählung (ältere Versionen): die nächste Messung an einem anderen Tag zählt als
--- 2. Tag; vorhandene Daten (zweite Messung zählte nur 1 Tag) werden einmalig über die Abdeckung repariert.
+-- Rhythmus-Modell 2 über Sitzungen: Der laufende Tag wird gespeichert und beim nächsten Laden
+-- an einem späteren Tag ausgewertet (das Item muss dafür nicht erneut im AH stehen).
 local SP = arg[2]
 dofile(SP .. "/stubs.lua")
 C_Item.GetItemInfoInstant = function(x) if type(x) == "number" then return x, "", "", "", 0, 7, 0 end end
@@ -8,31 +8,38 @@ for _, f in ipairs({ "Theme", "Specs", "Ledger" }) do assert(loadfile(arg[1] .. 
 local L = ns.L
 local function at(day, hour) return os.time({ year = 2026, month = 11, day = day, hour = hour, min = 30, sec = 0 }) end
 
--- 1) Neu messen: Fach aus alter Version (n=1, ohne d), dann Sonntag 19 Uhr
-local db = { season = { ["300:0:0:0"] = L.DecodeSeason("1|0|1,500,10|;;;;;;;;;;;;;;;;;;;1,500,10;;;;|;;;;;1,500,10;") } }
-assert(db.season["300:0:0:0"].h[19].n == 1 and not db.season["300:0:0:0"].h[19].d)
-L.RecordSeason(db, "300:0:0:0", 300, 510, 10, at(29, 19))
-local b = db.season["300:0:0:0"].h[19]
-assert(b.n == 2 and b.d == 2, "alte Messung zählt als eigener Tag: d=" .. tostring(b.d))
+local store = { realms = { R = { season = {} } } }
+local db = {}
+CLOCK = at(27, 12)
+L.BindRhythm(db, store, "R", true)
+L.RecordSeason(db, "300:0:0:0", 300, 1000, 10, at(27, 13))
+L.RecordSeason(db, "300:0:0:0", 300, 800, 30, at(27, 19))
+assert(db.season["300:0:0:0"].day.h[19].p == 800)
+L.UnbindRhythm(db)
+assert(store.realms.R.season["300:0:0:0"]:find("20261127,"), "laufender Tag gespeichert")
 
--- 2) Reparatur gespeicherter Daten wie im Spiel: 19 Uhr n=2, d=1 (Fr + So), 3 Uhr n=2, d=1 (zweimal Sa)
-local store = { realms = { R = {
-  season = { ["300:0:0:0"] = "1|0|4,500,10,1,20261129|;;;2,500,10,1,20785;;;;;;;;;;;;;;;;2,489,53.5,1,20261129;;;;|;;;;;;" },
-  coverage = nil,
-} } }
-local cov = { [5] = { [19] = 1 }, [0] = { [19] = 1 }, [6] = { [3] = 2 } }
-store.realms.R.coverage = L.EncodeCoverage(cov)
-local d2 = {}
-L.BindRhythm(d2, store, "R", true)
-local s = d2.season["300:0:0:0"]
-assert(s.h[19].d == 2, "19 Uhr an Fr und So gescannt: 2 Tage")
-assert(s.h[3].d == 1, "3 Uhr nur samstags: bleibt 1 Tag")
-assert(store.realms.R.dayFix == 1, "nur einmal")
-local p = L.RhythmProgress(d2)
-assert(p.hourOk[19] and not p.hourOk[3])
--- zweites Binden repariert nicht nochmal
-s.h[19].d = 1; L.SaveRhythm(d2)
-local d3 = {}
-L.BindRhythm(d3, store, "R", true)
-assert(d3.season["300:0:0:0"].h[19].d == 1, "Reparatur läuft nur einmal")
-print("ALLE TAGESZÄHLUNG-REPARATUR-TESTS OK")
+-- gleiche Sitzung am selben Tag: noch nicht ausgewertet
+CLOCK = at(27, 21)
+L.BindRhythm(db, store, "R", true)
+assert(db.season["300:0:0:0"].day and not db.season["300:0:0:0"].h[13], "heute noch offen")
+L.UnbindRhythm(db)
+
+-- am nächsten Tag: beim Laden ausgewertet
+CLOCK = at(28, 10)
+L.BindRhythm(db, store, "R", true)
+local s = db.season["300:0:0:0"]
+assert(not s.day and s.h[13].n == 1 and s.h[19].n == 1 and s.pd == 1 and #s.lv == 1, "Vortag ausgewertet")
+assert(s.h[19].s < 0 and s.h[19].qs > 0, "19 Uhr billiger, mehr Ware")
+local p = L.RhythmProgress(db)
+assert(p.pairDays == 1 and p.hourDays[13] == 1 and p.todayHours == 0)
+L.UnbindRhythm(db)
+assert(store.realms.R.season["300:0:0:0"]:match("^2|%d+|2,%d+,[%d%.]+,1|"), "Tage mit Vergleich gespeichert")
+
+-- Wochentage: erst nach 3 früheren Tagen im Vergleichsfenster
+db = { season = {} }
+for day = 1, 4 do L.RecordSeason(db, "1:0:0:0", 300, day == 4 and 1300 or 1000, 10, at(23 + day, 15)) end
+L.FinalizeSeasonDays(db, at(28, 15))
+local w = tonumber(os.date("%w", at(27, 15)))
+assert(db.season["1:0:0:0"].w[w] and db.season["1:0:0:0"].w[w].n == 1, "4. Tag mit 3 Vortagen verglichen")
+for day = 1, 3 do assert(not db.season["1:0:0:0"].w[tonumber(os.date("%w", at(23 + day, 15)))], "zu wenige Vortage") end
+print("ALLE RHYTHMUS-SITZUNGS-TESTS OK")

@@ -154,7 +154,8 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 
 ### GoldFlip.lua – Snipes
 - Erwarteter Preis = Median der Billigstpreise früherer Scans (× Rhythmus-Faktor). Gedeckelt durch:
-  - `e.recent` (Median der letzten 3 Scans, ab 4 Scans), wenn niedriger: Markt gefallen (`deal.trend`).
+  - `e.recent` (Median der letzten 3 Scans, ab 4 Scans), wenn unter 90 % des Medians: Markt gefallen
+    (`deal.trend`); der Rhythmus-Faktor gilt danach zusätzlich.
     Ein Angebot, das 3 Scans in Folge tief liegt, ist darum kein Snipe mehr.
   - das übrige Angebot aus dem Komplett-Scan (`lastScan.instant`): allein 30 Min. gültig, als
     Deckel 6 Std. (`deal.capped`).
@@ -175,27 +176,31 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   `/gf daten` gibt Diagnosedaten aus.
 
 ### Ledger.lua
-- **Rhythmus:**
-  - `Blend` und `Usable` liefern Werte erst ab Messungen an mindestens 2 Tagen.
-  - `BucketBase` arbeitet mit dem Median, `RecordSeason` klemmt Ausreißer ab.
-  - `SeasonProfile` kombiniert die Effekte multiplikativ.
-  - Die Tage je Fach (`b.d`, `b.ld`) zählen nach **lokalem Datum** (`20261128`). Bis 1.29.2 war es
-    der UTC-Tag (`L.Day`), dann zählte ein Scan um 0:30 als eigener Tag; `Blend` rechnet alte
-    Werte beim nächsten Messen um.
-  - Fächer aus Versionen ohne Tageszählung (kein `d`) zählen beim nächsten Messen als 1 früherer Tag.
-    Vorher ging diese Messung verloren; `L.RepairSeasonDays` repariert das einmalig je Realm beim
-    Binden (Merker `dayFix` in der Rhythmus-Ablage), anhand der Wochentage in der Abdeckung.
-  - `L.RhythmProgress` sagt, welche Uhrzeiten und Wochentage schon zählen (Tage ≥ 2, Maximum über
-    alle Items) und schlägt nur Uhrzeiten vor, zu denen schon gescannt wurde (Spielzeiten):
-    zuerst tagsüber (ab 7 Uhr) vor nachts, dann nah am letzten Scan, dann häufig gespielte.
-    Gelb („erst ein Tag“) wird nur, was im Raster auch zu sehen ist. Die Scan-Abdeckung zeigt
-    Streifen unter den Spalten (grün zählt, gelb erst ein Tag), farbige Wochentage, ein
-    Status-Kästchen (rot mit X = zu wenig Daten, grün mit OK = mindestens 2 Uhrzeiten oder
-    Wochentage zählen) mit einer kurzen Zeile daneben, eine Legende und die Details im Tooltip
-    des Kästchens. `Market.RhythmHints` liefert `enough, status, legend, tip`.
-    `enough` verlangt zusätzlich `itemsReady > 0` (ein Item hat selbst 2 Uhrzeiten oder Wochentage).
-    Ist die Liste leer, erklärt `Market.RhythmEmptyText` den konkreten Grund (eine Uhrzeit allein,
-    verschiedene Items oder Unterschied unter 5 %).
+- **Rhythmus (Modell 2, ab 1.30):**
+  - **Uhrzeiten nur am selben Tag vergleichen:** `RecordSeason` sammelt pro Item den laufenden Tag
+    (`s.day`, Preis/Menge je Stunde, mehrere Scans einer Stunde gemittelt). Beim ersten Scan eines
+    neuen Tages (oder beim Laden: `L.FinalizeSeasonDays` in `BindRhythm`) wertet `Finalize` den Vortag
+    aus: Jede Stunde bekommt ihren log-Abstand zum Tagesmedian, gekappt auf ±50 % (Menge Faktor 4).
+    Nur Tage mit mindestens 2 Uhrzeiten liefern einen Vergleich (`s.pd` zählt sie).
+  - **Wochentage:** Das Tagesniveau (um deutliche Uhrzeit-Effekte bereinigt, Liste `s.lv`) wird mit
+    dem Median der Tage im 8-Tage-Fenster davor verglichen, mindestens 3 frühere Tage.
+  - **Fächer** `s.h[0..23]`, `s.w[0..6]` speichern `n, s, ss, qs` (Anzahl, Summe, Quadratsumme,
+    Mengen-Summe). `L.SeasonStats` liefert Mittel, Standardfehler und „deutlich“: |Mittel| ≥ 3 % und
+    ≥ 2 Standardfehler (Mindeststreuung 3 %). Eine Uhrzeit braucht `SEASON_HOUR_MIN` = 3 Tage, ein
+    Wochentag `SEASON_DAY_MIN` = 2 Wochen. Ein Muster braucht 2 solche Fächer und ein deutliches.
+  - `SeasonProfile`, `SeasonRows`, `SeasonFactor` haben dieselbe Form wie vorher; `preliminary` ist
+    immer false, neu sind `hourDays` und `dayWeeks`. Snipes nutzen nur deutliche Effekte.
+  - **Format** `"2|last|n,p,q[,pd]|datum,t,wtag:h=p/q/n,...|t=p/q,...|24 Fächer|7 Fächer"`.
+    Daten des alten Modells (bis 1.29, `L.IsOldSeason`) werden nicht gelesen, sondern einmalig nach
+    `realms[key].seasonOld` gesichert (Hinweis im Chat). Die Sicherung kann ab 1.31 entfallen.
+  - Snipes: Der Markt-Trend (`e.recent` < 90 % des Medians) ersetzt den Median, der
+    Rhythmus-Faktor gilt danach zusätzlich.
+  - `L.RhythmProgress(db, t)` liefert `hoursOk` (Uhrzeiten mit 3 Tagen, Maximum über alle Items),
+    `hourDays`, `pairDays`, `todayHours`/`todayList` (heute gescannt, zählt ab morgen),
+    `itemsReady` und Vorschläge nur zu Spielzeiten (tagsüber zuerst). Die Scan-Abdeckung zeigt
+    Streifen (grün zählt, gelb noch zu wenige Tage), farbige Wochentage und das Kästchen (rot X /
+    grün OK = `itemsReady > 0`). `Market.RhythmHints` liefert `enough, status, legend, tip`;
+    `Market.RhythmEmptyText` erklärt eine leere Liste konkret.
 - **Abverkauf:**
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
@@ -281,3 +286,4 @@ Die größten Schritte zuletzt:
 - **1.28:** aufgeräumte Leisten, Auctionator-Gegenprobe, Rating-Umrechnung, Minimap,
   Changelog.
 - **1.29:** Export, REST-API und OpenAPI.
+- **1.30:** Rhythmus neu: Uhrzeiten am selben Tag verglichen, Effekte statistisch geprüft.

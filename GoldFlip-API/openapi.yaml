@@ -644,7 +644,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.29.6"] }
+        addonVersion: { type: string, examples: ["1.30.0"] }
         current: { type: boolean }
 
     SectionMeta:
@@ -796,13 +796,15 @@ components:
         key: { type: string }
         itemID: { type: integer }
         name: { type: string }
-        preliminary: { type: boolean, description: Erst zwei Messzeiten }
+        preliminary: { type: boolean, description: "Seit 1.30 immer false (es erscheinen nur geprüfte Muster)" }
         averagePrice: { $ref: "#/components/schemas/Copper" }
         cheapAt: { type: string, examples: ["Sa 15 Uhr"] }
         cheapPct: { type: number, description: Abweichung vom Durchschnitt in % }
         expensiveAt: { type: string }
         expensivePct: { type: number }
         spreadPct: { type: number, description: "Zur teuren Zeit so viel % teurer als zur günstigen" }
+        hourDays: { type: integer, description: "Uhrzeit-Muster: an so vielen Tagen am selben Tag verglichen (seit 1.30)" }
+        weekdayWeeks: { type: integer, description: "Wochentags-Muster: in so vielen Wochen verglichen (seit 1.30)" }
 
     CoverageCell:
       type: object

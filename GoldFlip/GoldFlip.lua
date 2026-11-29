@@ -958,8 +958,9 @@ local function InitDB()
     -- Rhythmus und Abdeckung: eigene Datei (Begleit-Addon), Altbestände übernehmen
     local store, isFile = ns.L.RhythmStore(db)
     local storeEmpty = not next(store.realms or {})
-    local moved = ns.L.MigrateRhythm(db, store, isFile)
-    if realmKey then ns.L.BindRhythm(db, store, realmKey, isFile) else ns.L.BindRhythmTemp(db) end
+    local moved, oldMoved = ns.L.MigrateRhythm(db, store, isFile)
+    local oldRhythm = oldMoved or 0
+    if realmKey then oldRhythm = oldRhythm + (ns.L.BindRhythm(db, store, realmKey, isFile) or 0) else ns.L.BindRhythmTemp(db) end
     ns.L.Init(db)
     -- Hinweise erst nach dem Login in den Chat (dann ist er sicher bereit)
     local notes = {}
@@ -980,6 +981,11 @@ local function InitDB()
     end
     if moved > 0 then
         notes[#notes + 1] = string.format("Rhythmus-Daten von %d Items in die eigene Datei übernommen.", moved)
+    end
+    if oldRhythm > 0 then
+        notes[#notes + 1] = string.format("Der Rhythmus rechnet jetzt genauer (Uhrzeiten werden am selben Tag "
+            .. "verglichen) und sammelt neu. Die alten Daten von %d Items sind gesichert. Die Scan-Abdeckung "
+            .. "bleibt erhalten.", oldRhythm)
     end
     db.created = db.created or time()
     if isFile then store.mainCreated = db.created end
@@ -1406,12 +1412,14 @@ local function Evaluate(mode)
             if hasHist or ref then
                 -- Zur Uhrzeit/am Wochentag des Scans üblicher Preis, falls ein Muster bekannt ist
                 local factor = (hasHist and s.useSeason and e.season) or 1
-                local expected = hasHist and e.med * factor or ref
                 local capped, trend = false, false
-                -- Die letzten Scans waren billiger: der Markt ist gefallen, der alte Median gilt nicht mehr
-                if hasHist and e.recent and e.recent < expected then
-                    expected, trend = e.recent, true
+                -- Die letzten Scans waren deutlich billiger: der Markt ist gefallen, der alte Median gilt
+                -- nicht mehr. Verglichen ohne Rhythmus-Faktor, der gilt danach für beide gleich.
+                local base = e.med
+                if hasHist and e.recent and e.recent < e.med * 0.9 then
+                    base, trend = e.recent, true
                 end
+                local expected = hasHist and base * factor or ref
                 if hasHist and ref and ref < expected then
                     expected, capped = ref, true -- der Markt ist gerade billiger als üblich
                 end
@@ -1438,7 +1446,7 @@ local function Evaluate(mode)
                     AddDeal({
                         kind = "SNIPE", itemID = e.itemID, key = e.key, ilvl = e.ilvl,
                         price = e.price, target = expected, profit = profit, qty = e.qty,
-                        median = hasHist and e.med or nil, season = (factor ~= 1 and not capped and not trend) and factor or nil, trend = trend and e.recent or nil,
+                        median = hasHist and e.med or nil, season = (factor ~= 1 and not capped) and factor or nil, trend = trend and e.recent or nil,
                         instant = not hasHist, capped = capped, ref = ref, auctionator = apPrice, apCap = apCap,
                         deposit = dep, listings = listings, days = days, rate = rate,
                         slow = days and days > 7 or false,
@@ -2507,13 +2515,18 @@ local function ShowSeasonTooltip(row, d)
             1, 1, 1, c[1], c[2], c[3])
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddDoubleLine("Messungen:", tostring(p.samples), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+    if p.hourDays then
+        GameTooltip:AddDoubleLine("Uhrzeit verglichen an:", string.format("%d Tagen", p.hourDays),
+            0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+    end
+    if p.dayWeeks then
+        GameTooltip:AddDoubleLine("Wochentag verglichen in:", string.format("%d Wochen", p.dayWeeks),
+            0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+    end
     GameTooltip:AddDoubleLine("Abgedeckt:", string.format("%d von 24 Stunden, %d von 7 Tagen",
         p.hoursCovered, p.daysCovered), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-    if d.preliminary then
-        GameTooltip:AddLine("Vorläufig: erst wenige Messungen. Das Muster wird mit jedem weiteren Scan zu anderen "
-            .. "Uhrzeiten genauer; für Snipes zählt es erst, wenn es solide ist.", C.orange[1], C.orange[2], C.orange[3], true)
-    end
+    GameTooltip:AddLine("Geprüft: Der Unterschied ist deutlich größer als die übliche Preisschwankung. Uhrzeiten "
+        .. "werden nur am selben Tag verglichen.", 0.6, 0.6, 0.6, true)
     GameTooltip:AddLine("Faustregel: in der günstigen Zeit kaufen, in der teuren Zeit verkaufen.", 0.6, 0.6, 0.6, true)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Klick: Muster im Diagramm anzeigen", 0.5, 0.8, 1)
@@ -3228,16 +3241,17 @@ local function RefreshSeasonCharts(list)
         .. T.Hex(C.accent) .. "Angebot|r" .. nowTxt)
     local hourLabels = {}
     for h = 0, 23 do hourLabels[h + 1] = string.format("%02d", h) end
-    local function tipFor(devs, qtys, buckets, label)
+    local function tipFor(devs, qtys, buckets, label, unit)
         return function(i)
             local b = buckets[i]
             if not b then return { { label(i) }, { "Keine Daten", "" } } end
             return {
                 { label(i) },
                 { "Preis im Schnitt", Money(b.p) },
-                { "Ggü. Durchschnitt", string.format("%+.0f %%", devs[i]) },
+                { "Ggü. Durchschnitt", string.format("%+.0f %% (±%.0f %%)", devs[i], (math.exp(b.se or 0) - 1) * 100) },
                 { "Angebot im Schnitt", string.format("%d Stück (%+.0f %%)", math.floor((b.q or 0) + 0.5), qtys[i]) },
-                { "Messungen", tostring(b.n or 0) },
+                { "Verglichen", string.format("%d %s", b.n or 0, unit) },
+                { "Bewertung", b.sig and "deutlich" or "im Rahmen der Schwankung" },
             }
         end
     end
@@ -3245,7 +3259,7 @@ local function RefreshSeasonCharts(list)
         bars = p.hourDev, line = p.hourQty, labels = hourLabels, fmtY = PctFmt,
         barPos = C.red, barNeg = C.green, lineColor = C.accent,
         emptyText = "Noch zu wenige Uhrzeiten gescannt.",
-        tip = tipFor(p.hourDev, p.hourQty, p.hourBuckets, function(i) return string.format("%02d:00 - %02d:59 Uhr", i - 1, i - 1) end),
+        tip = tipFor(p.hourDev, p.hourQty, p.hourBuckets, function(i) return string.format("%02d:00 - %02d:59 Uhr", i - 1, i - 1) end, "Tage"),
     })
     local dayLabels = {}
     for w = 0, 6 do dayLabels[w + 1] = ns.L.WEEKDAYS_SHORT[w] end
@@ -3258,7 +3272,7 @@ local function RefreshSeasonCharts(list)
         tip = tipFor(p.dayDev, p.dayQty, p.dayBuckets, function(i)
             local names = { "Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag" }
             return names[i]
-        end),
+        end, "Wochen"),
     })
 end
 
@@ -3533,11 +3547,9 @@ local EMPTY_TEXT = {
     VENDOR  = "Keine Vendor-Flips.\n\nAuktionshaus öffnen und \"Markt scannen\" klicken.",
     TX      = "Noch keine Transaktionen in diesem Zeitraum.\n\nKäufe und Verkäufe im Auktionshaus werden erfasst, "
            .. "sobald du den Briefkasten öffnest. Händlerverkäufe werden direkt beim Verkaufen erfasst.",
-    RHYTHM  = "Noch kein Rhythmus erkennbar.\n\nFür Handwerksmaterialien und Verbrauchsgüter merkt sich GoldFlip bei jedem "
-           .. "Markt-Scan Preis und Angebotsmenge nach Uhrzeit und Wochentag. Eine Uhrzeit zählt erst, wenn sie an "
-           .. "mindestens 2 verschiedenen Tagen gescannt wurde (viele Scans in derselben Stunde sind nur eine Messung). "
-           .. "Ein Item erscheint hier, sobald so 2 Uhrzeiten oder Wochentage zusammenkommen, verlässlich ab 3. "
-           .. "Scanne also über mehrere Tage zu verschiedenen Zeiten.",
+    RHYTHM  = "Noch kein Rhythmus erkennbar.\n\nFür Handwerksmaterialien und Verbrauchsgüter vergleicht GoldFlip die Preise "
+           .. "verschiedener Uhrzeiten am selben Tag. Scanne an einem Tag zu 2 Uhrzeiten, und das an 3 Tagen. "
+           .. "Ein Muster erscheint erst, wenn der Unterschied deutlich größer ist als die übliche Schwankung.",
     PRICES  = "Noch keine Vergleichsdaten.\n\nJeder Markt-Scan speichert den günstigsten Preis pro Item und Tag. "
            .. "Sobald es Scans von heute und von vor %d Tagen gibt, siehst du hier, was sich verändert hat.",
     LOG     = "Noch keine Einträge in diesem Zeitraum.\n\nJeder Markt-Scan trägt die gefundenen Snipes und "
@@ -5003,76 +5015,101 @@ function Market.RhythmEmptyText()
     end
     local out = { "Noch kein Rhythmus erkennbar." }
     if enough then
-        out[#out + 1] = string.format("%d %s genug Daten, aber der Preis schwankt nach Uhrzeit und Wochentag um "
-            .. "weniger als 5 %%. Das ist kein Rhythmus: Dort ist es egal, wann du kaufst oder verkaufst. "
-            .. "Mit weiteren Uhrzeiten kann sich das noch ändern.",
-            pr.itemsReady or 0, (pr.itemsReady == 1) and "Item hat" or "Items haben")
+        out[#out + 1] = string.format("%d %s genug Daten, aber der Unterschied zwischen den Zeiten ist nicht "
+            .. "deutlich größer als die übliche Preisschwankung. Dann ist es egal, wann du kaufst oder verkaufst. Mit weiteren Tagen "
+            .. "kann sich das noch ändern.", pr.itemsReady or 0, (pr.itemsReady == 1) and "Item hat" or "Items haben")
     elseif #pr.playHours == 0 then
         out[#out + 1] = "Für Handwerksmaterialien und Verbrauchsgüter merkt sich GoldFlip bei jedem Markt-Scan Preis "
-            .. "und Angebot nach Uhrzeit und Wochentag. Scanne an mehreren Tagen zu deinen Spielzeiten."
+            .. "und Angebot. Scanne an einem Tag zu 2 verschiedenen Uhrzeiten, und das an "
+            .. pr.hourMin .. " Tagen."
     else
-        local have = #pr.hoursOk > 0 and ("Zählt schon: " .. hours(pr.hoursOk, "und") .. ". ") or ""
-        out[#out + 1] = have .. "Eine Uhrzeit allein reicht nicht, ein Rhythmus entsteht erst im Vergleich: "
-            .. "Ein Item braucht mindestens 2 Uhrzeiten (jede an 2 Tagen gescannt) oder 2 Wochentage "
-            .. "(jeder in 2 Wochen gescannt)."
-        if #pr.suggest > 0 then
-            out[#out + 1] = "Am einfachsten scannst du an einem anderen Tag um " .. hours(pr.suggest, "oder") .. "."
+        out[#out + 1] = "Der Rhythmus vergleicht Uhrzeiten am selben Tag, damit ein teurer oder billiger Tag nicht "
+            .. "als Uhrzeit-Effekt durchgeht. Scanne also an einem Tag zu 2 verschiedenen Uhrzeiten (z. B. mittags "
+            .. "und abends), und das an " .. pr.hourMin .. " Tagen."
+        local now = {}
+        if pr.pairDays > 0 then
+            now[#now + 1] = string.format("Bisher %d %s mit 2 Uhrzeiten.", pr.pairDays, pr.pairDays == 1 and "Tag" or "Tage")
         end
+        if pr.todayHours >= 2 then
+            now[#now + 1] = "Heute schon " .. hours(pr.todayList, "und") .. ": zählt ab deinem ersten Scan morgen."
+        elseif pr.todayHours == 1 then
+            now[#now + 1] = "Heute erst um " .. hours(pr.todayList, "und") .. ": scanne heute noch zu einer anderen Uhrzeit."
+        end
+        if #now > 0 then out[#out + 1] = table.concat(now, " ") end
     end
     return table.concat(out, "\n\n")
 end
 
 function Market.RhythmHints(pr)
     local L = ns.L
-    local function hours(list)
+    local function hours(list, word)
         local o = {}
         for i, h in ipairs(list) do o[i] = string.format("%d", h) end
-        return L.JoinList(o) .. " Uhr"
+        return L.JoinList(o, word) .. " Uhr"
     end
     local function days(list)
         local o = {}
         for i, w in ipairs(list) do o[i] = L.WEEKDAYS_SHORT[w] end
         return L.JoinList(o)
     end
-    -- ein Item erscheint, sobald 2 Uhrzeiten oder 2 Wochentage zählen
+    -- geprüft werden kann, sobald ein Item selbst 2 Uhrzeiten oder 2 Wochentage hat
     local spread = #pr.hoursOk >= 2 or #pr.daysOk >= 2
-    local enough = spread and (pr.itemsReady == nil or pr.itemsReady > 0)
+    local enough = (pr.itemsReady or 0) > 0
     local status
-    if spread and not enough then
+    if enough then
+        status = "Genug Daten: GoldFlip prüft jetzt, ob es echte Muster gibt."
+    elseif spread then
         status = "Noch zu wenig Daten: Die Uhrzeiten zählen bei verschiedenen Items. Weiter scannen."
-    elseif #pr.hoursOk >= 3 then
-        status = "Rhythmus verlässlich: " .. hours(pr.hoursOk) .. " zählen."
-    elseif enough then
-        status = "Genug Daten für ein erstes Muster. Verlässlich ab 3 Uhrzeiten."
     elseif #pr.playHours == 0 then
         status = "Noch keine Scans erfasst."
     else
         status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
     end
-    local legend = "Streifen unter den Stunden: grün = zählt schon, gelb = an einem anderen Tag nochmal scannen."
+    local legend = string.format("Streifen: grün = Uhrzeit zählt (%d Tage), gelb = noch zu wenige Tage.", pr.hourMin)
 
     local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
     local tip = {}
     local function add(text, col) tip[#tip + 1] = { text, col or GREY } end
     add("Uhrzeiten", WHITE)
-    add("Eine Uhrzeit zählt, wenn du an 2 verschiedenen Tagen zu dieser Stunde scannst.")
-    if #pr.hoursOk > 0 then add("Zählt schon: " .. hours(pr.hoursOk), GREEN) end
-    if pr.needHours > 0 then
-        add(pr.needHours == 1 and "Es fehlt noch 1 Uhrzeit." or ("Es fehlen noch " .. pr.needHours .. " Uhrzeiten."), YELLOW)
+    add("Verglichen werden Uhrzeiten am selben Tag. Eine Uhrzeit zählt, wenn du an " .. pr.hourMin
+        .. " Tagen zu ihr und zu einer weiteren Uhrzeit scannst.")
+    if pr.pairDays > 0 then
+        add(string.format("Tage mit 2 Uhrzeiten bisher: %d", pr.pairDays), pr.pairDays >= pr.hourMin and GREEN or GREY)
     end
-    if #pr.suggest > 0 then
-        add("Am einfachsten an einem anderen Tag um:", GREY)
+    if #pr.hoursOk > 0 then add("Zählt schon: " .. hours(pr.hoursOk, "und"), GREEN) end
+    -- weitest fortgeschrittene Uhrzeiten, tagsüber zuerst, höchstens 4
+    local cand = {}
+    for _, h in ipairs(pr.hoursOnce) do if (pr.hourDays[h] or 0) > 0 then cand[#cand + 1] = h end end
+    table.sort(cand, function(a, b)
+        local da, db_ = pr.hourDays[a], pr.hourDays[b]
+        if da ~= db_ then return da > db_ end
+        if (a < 7) ~= (b < 7) then return b < 7 end
+        return a < b
+    end)
+    local progress = {}
+    for i = 1, math.min(4, #cand) do
+        progress[i] = string.format("%d Uhr (%d von %d)", cand[i], pr.hourDays[cand[i]], pr.hourMin)
+    end
+    if #progress > 0 then add("Auf dem Weg: " .. table.concat(progress, ", "), YELLOW) end
+    if pr.todayHours >= 2 then
+        add("Heute gescannt: " .. hours(pr.todayList, "und") .. ". Zählt ab deinem ersten Scan morgen.", GREEN)
+    elseif pr.todayHours == 1 then
+        add("Heute erst um " .. hours(pr.todayList, "und") .. ". Scanne heute noch zu einer anderen Uhrzeit.", YELLOW)
+    end
+    if pr.needHours > 0 and #pr.suggest > 0 then
+        add("Gut passen (da warst du schon online):", GREY)
         for _, h in ipairs(pr.suggest) do add(string.format("    %d Uhr", h), YELLOW) end
-        add("(Zu diesen Zeiten warst du schon einmal online.)")
     elseif #pr.playHours == 0 then
-        add("Scanne zu deinen üblichen Spielzeiten an mehreren Tagen.", YELLOW)
+        add("Scanne zu deinen üblichen Spielzeiten, mittags und abends, an mehreren Tagen.", YELLOW)
     end
     add("")
     add("Wochentage", WHITE)
-    add("Ein Wochentag zählt, wenn du an ihm in 2 verschiedenen Wochen scannst.")
-    add("Dafür reicht ein Scan pro Tag, egal zu welcher Uhrzeit.")
+    add("Ein Tag wird mit der Woche davor verglichen. Dafür brauchst du Scans an mehreren Tagen über etwa "
+        .. (pr.dayMin + 1) .. " Wochen; ein Scan pro Tag reicht.")
     if #pr.daysOk > 0 then add("Zählt schon: " .. days(pr.daysOk), GREEN) end
-    if #pr.daysOnce > 0 then add("Nächste Woche nochmal: " .. days(pr.daysOnce), YELLOW) end
+    if #pr.daysOnce > 0 then add("Noch zu wenige Wochen: " .. days(pr.daysOnce), YELLOW) end
+    add("")
+    add("Ein Muster erscheint erst, wenn der Unterschied deutlich größer ist als die übliche Preisschwankung.")
     return enough, status, legend, tip
 end
 
@@ -6731,7 +6768,7 @@ local function Rhythm_()
             preliminary = r.preliminary, averagePrice = Clean(r.price),
             cheapAt = r.buyLabel, cheapPct = Clean(r.buyPct),
             expensiveAt = r.sellLabel, expensivePct = Clean(r.sellPct),
-            spreadPct = Clean(r.spread),
+            spreadPct = Clean(r.spread), hourDays = r.hourDays, weekdayWeeks = r.dayWeeks,
         }
     end
     table.sort(patterns, function(a, b) return (a.spreadPct or 0) > (b.spreadPct or 0) end)
