@@ -182,6 +182,9 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - Die Tage je Fach (`b.d`, `b.ld`) zählen nach **lokalem Datum** (`20261128`). Bis 1.29.2 war es
     der UTC-Tag (`L.Day`), dann zählte ein Scan um 0:30 als eigener Tag; `Blend` rechnet alte
     Werte beim nächsten Messen um.
+  - Fächer aus Versionen ohne Tageszählung (kein `d`) zählen beim nächsten Messen als 1 früherer Tag.
+    Vorher ging diese Messung verloren; `L.RepairSeasonDays` repariert das einmalig je Realm beim
+    Binden (Merker `dayFix` in der Rhythmus-Ablage), anhand der Wochentage in der Abdeckung.
   - `L.RhythmProgress` sagt, welche Uhrzeiten und Wochentage schon zählen (Tage ≥ 2, Maximum über
     alle Items) und schlägt nur Uhrzeiten vor, zu denen schon gescannt wurde (Spielzeiten):
     zuerst tagsüber (ab 7 Uhr) vor nachts, dann nah am letzten Scan, dann häufig gespielte.
@@ -220,7 +223,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..51`.
+  Run-Skripten erweitern; dort steht jeweils `4..52`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

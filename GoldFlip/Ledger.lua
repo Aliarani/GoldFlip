@@ -569,6 +569,9 @@ end
 -- Alte Werte werden beim nächsten Messen umgerechnet.
 local function Blend(b, price, qty, day)
     if b.ld and b.ld < 1000000 then b.ld = tonumber(date("%Y%m%d", b.ld * 86400 + 43200)) end
+    -- Messungen aus Versionen ohne Tageszählung: mindestens ein (früherer) Tag, sonst gingen sie
+    -- beim nächsten Messen verloren und ein zweiter Tag zählte nur als erster
+    if not b.d and (b.n or 0) > 0 then b.d = 1 end
     if day and b.ld ~= day then b.d, b.ld = (b.d or 0) + 1, day end
     b.n = (b.n or 0) + 1
     local a = math.max(1 / b.n, 0.15) -- erst Mittelwert, später gleitend
@@ -1099,6 +1102,34 @@ function L.BindRhythm(db, store, key, isFile)
     db.season = season
     db.coverage = L.DecodeCoverage(r.coverage)
     rhythm.store, rhythm.key, rhythm.file = store, key, isFile and true or false
+    if not r.dayFix then
+        L.RepairSeasonDays(season, db.coverage)
+        r.dayFix = 1
+    end
+end
+
+-- Einmalige Reparatur (1.29.6): Fächer, deren erste Messung aus einer Version ohne Tageszählung
+-- stammte, zählten nach der zweiten Messung nur 1 Tag. Wurde die Stunde laut Abdeckung an
+-- mehreren Wochentagen gescannt, waren es verschiedene Tage.
+function L.RepairSeasonDays(season, coverage)
+    local wk = {}
+    for w = 0, 6 do
+        for h = 0, 23 do
+            if coverage and coverage[w] and (coverage[w][h] or 0) > 0 then wk[h] = (wk[h] or 0) + 1 end
+        end
+    end
+    local fixed = 0
+    for _, s in pairs(season or {}) do
+        if type(s) == "table" and type(s.h) == "table" then
+            for h, b in pairs(s.h) do
+                if type(b) == "table" and (b.n or 0) >= 2 and (b.d or 1) <= 1 and (wk[h] or 0) >= 2 then
+                    b.d = math.min(b.n, wk[h])
+                    fixed = fixed + 1
+                end
+            end
+        end
+    end
+    return fixed
 end
 
 -- Vorläufig, bis Realm und Fraktion bekannt sind (wird nicht gespeichert)

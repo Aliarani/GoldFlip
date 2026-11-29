@@ -3,6 +3,10 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.6", items = {
+        "Rhythmus: Messungen aus älteren Versionen gingen beim nächsten Scan verloren, sodass z. B. zwei Tage "
+            .. "um 19 Uhr nur als einer zählten. Behoben; vorhandene Daten werden beim Einloggen einmalig repariert.",
+    } },
     { version = "1.29.5", items = {
         "Snipes: Ist der Markt gefallen (die letzten 3 Scans waren billiger als der Median), wird mit dem "
             .. "neuen Preis gerechnet statt mit dem alten Median. Der Tooltip zeigt \"Letzte 3 Scans\".",

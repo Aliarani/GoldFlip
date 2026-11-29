@@ -644,7 +644,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.29.5"] }
+        addonVersion: { type: string, examples: ["1.29.6"] }
         current: { type: boolean }
 
     SectionMeta:
