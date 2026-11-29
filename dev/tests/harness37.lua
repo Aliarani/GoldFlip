@@ -34,11 +34,23 @@ assert(r.buyLabel == "19 Uhr" and r.sellLabel == "13 Uhr" and r.hourDays == 3)
 assert(math.abs(r.spread - 22.2) < 0.5, "1,1 / 0,9 = 22 % teurer")
 assert(not r.preliminary)
 assert(L.SeasonFactor(db, "B", at(28, 19)) < 0.95, "Faktor um 19 Uhr")
--- erst 2 Tage: noch kein Muster
+-- erst 2 Tage: Tendenz, noch nicht geprüft und ohne Faktor
 local db2 = { season = {} }
 for i = 1, 2 do rec(db2, "B", at(23 + i, 13), 1100); rec(db2, "B", at(23 + i, 19), 900) end
 finish(db2, 26)
-assert(not row(db2, "B"), "2 Tage reichen nicht")
+local r2 = row(db2, "B")
+assert(r2 and r2.preliminary and r2.hourDays == 2, "Tendenz nach 2 Tagen")
+assert(L.SeasonFactor(db2, "B", at(28, 19)) == nil, "Tendenz zählt nicht für Snipes")
+-- 2 Tage mit wechselnder Richtung: keine Tendenz
+local db3 = { season = {} }
+rec(db3, "B", at(24, 13), 1100); rec(db3, "B", at(24, 19), 900); rec(db3, "B", at(25, 13), 900); rec(db3, "B", at(25, 19), 1100)
+finish(db3, 26)
+assert(not row(db3, "B"), "Richtung muss an beiden Tagen stimmen")
+-- 2 Tage mit nur 2 % Unterschied: keine Tendenz
+local db4 = { season = {} }
+for i = 1, 2 do rec(db4, "B", at(23 + i, 13), 1010); rec(db4, "B", at(23 + i, 19), 990) end
+finish(db4, 26)
+assert(not row(db4, "B"), "zu kleiner Unterschied")
 
 -- 3) Zufall statt Muster: Richtung wechselt von Tag zu Tag
 db = { season = {} }

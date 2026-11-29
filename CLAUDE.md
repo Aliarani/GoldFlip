@@ -188,8 +188,12 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     Mengen-Summe). `L.SeasonStats` liefert Mittel, Standardfehler und „deutlich“: |Mittel| ≥ 3 % und
     ≥ 2 Standardfehler (Mindeststreuung 3 %). Eine Uhrzeit braucht `SEASON_HOUR_MIN` = 3 Tage, ein
     Wochentag `SEASON_DAY_MIN` = 2 Wochen. Ein Muster braucht 2 solche Fächer und ein deutliches.
-  - `SeasonProfile`, `SeasonRows`, `SeasonFactor` haben dieselbe Form wie vorher; `preliminary` ist
-    immer false, neu sind `hourDays` und `dayWeeks`. Snipes nutzen nur deutliche Effekte.
+  - **Tendenz (ab 1.30.1):** Vorher, solange Tage fehlen, zeigt ein Fach eine Tendenz: Uhrzeit ab 2 Tagen
+    mit gleicher Richtung (|Mittel| ≥ Standardfehler) und ≥ 5 %, Wochentag ab 1 Vergleich mit ≥ 10 %
+    (`L.SEASON_TEND_HOURS/WEEKS`). Solche Zeilen sind `preliminary` (orange „Tendenz“), geprüfte stehen
+    zuerst. `SeasonFactor` (Snipes) nutzt nur geprüfte Effekte. `itemsReady` zählt ab Tendenz.
+  - `SeasonProfile`, `SeasonRows`, `SeasonFactor` haben dieselbe Form wie vorher; neu sind `hourDays`,
+    `dayWeeks`, `hourSure`, `daySure`.
   - **Format** `"2|last|n,p,q[,pd]|datum,t,wtag:h=p/q/n,...|t=p/q,...|24 Fächer|7 Fächer"`.
     Daten des alten Modells (bis 1.29, `L.IsOldSeason`) werden nicht gelesen, sondern einmalig nach
     `realms[key].seasonOld` gesichert (Hinweis im Chat). Die Sicherung kann ab 1.31 entfallen.

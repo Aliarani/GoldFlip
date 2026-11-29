@@ -2525,8 +2525,14 @@ local function ShowSeasonTooltip(row, d)
     end
     GameTooltip:AddDoubleLine("Abgedeckt:", string.format("%d von 24 Stunden, %d von 7 Tagen",
         p.hoursCovered, p.daysCovered), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Geprüft: Der Unterschied ist deutlich größer als die übliche Preisschwankung. Uhrzeiten "
-        .. "werden nur am selben Tag verglichen.", 0.6, 0.6, 0.6, true)
+    if d.preliminary then
+        GameTooltip:AddLine("Erste Tendenz: Die Richtung stimmt an allen bisherigen Tagen, ist aber noch nicht "
+            .. "geprüft. Mit jedem weiteren Tag wird sie genauer; für Snipes zählt sie erst, wenn sie geprüft ist.",
+            C.orange[1], C.orange[2], C.orange[3], true)
+    else
+        GameTooltip:AddLine("Geprüft: Der Unterschied ist deutlich größer als die übliche Preisschwankung. Uhrzeiten "
+            .. "werden nur am selben Tag verglichen.", 0.6, 0.6, 0.6, true)
+    end
     GameTooltip:AddLine("Faustregel: in der günstigen Zeit kaufen, in der teuren Zeit verkaufen.", 0.6, 0.6, 0.6, true)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Klick: Muster im Diagramm anzeigen", 0.5, 0.8, 1)
@@ -3251,7 +3257,7 @@ local function RefreshSeasonCharts(list)
                 { "Ggü. Durchschnitt", string.format("%+.0f %% (±%.0f %%)", devs[i], (math.exp(b.se or 0) - 1) * 100) },
                 { "Angebot im Schnitt", string.format("%d Stück (%+.0f %%)", math.floor((b.q or 0) + 0.5), qtys[i]) },
                 { "Verglichen", string.format("%d %s", b.n or 0, unit) },
-                { "Bewertung", b.sig and "deutlich" or "im Rahmen der Schwankung" },
+                { "Bewertung", b.sig and "geprüft" or (b.tend and "erste Tendenz" or "im Rahmen der Schwankung") },
             }
         end
     end
@@ -3772,7 +3778,7 @@ local function Summary(list)
         local where = isFile and (T.Hex(C.muted) .. "eigene Datei|r")
             or (T.Hex(C.orange) .. "Hauptdatei (GoldFlip_Rhythmus fehlt)|r")
         return string.format("%d Items mit Muster%s%s  ·  Ablage: %s", n,
-            early > 0 and string.format(" (%d vorläufig)", early) or "",
+            early > 0 and string.format(" (%d davon Tendenz)", early) or "",
             best and string.format("  ·  größter Unterschied %d %% (%s)", math.floor(best.spread + 0.5),
                 DisplayName(best) or "?") or "", where)
     elseif currentTab == "FINANCE" then
@@ -5020,12 +5026,13 @@ function Market.RhythmEmptyText()
             .. "kann sich das noch ändern.", pr.itemsReady or 0, (pr.itemsReady == 1) and "Item hat" or "Items haben")
     elseif #pr.playHours == 0 then
         out[#out + 1] = "Für Handwerksmaterialien und Verbrauchsgüter merkt sich GoldFlip bei jedem Markt-Scan Preis "
-            .. "und Angebot. Scanne an einem Tag zu 2 verschiedenen Uhrzeiten, und das an "
-            .. pr.hourMin .. " Tagen."
+            .. "und Angebot. Scanne an einem Tag zu 2 verschiedenen Uhrzeiten: Nach " .. pr.tendDays .. " solchen Tagen "
+            .. "gibt es eine erste Tendenz, ab " .. pr.hourMin .. " Tagen ist sie geprüft."
     else
         out[#out + 1] = "Der Rhythmus vergleicht Uhrzeiten am selben Tag, damit ein teurer oder billiger Tag nicht "
             .. "als Uhrzeit-Effekt durchgeht. Scanne also an einem Tag zu 2 verschiedenen Uhrzeiten (z. B. mittags "
-            .. "und abends), und das an " .. pr.hourMin .. " Tagen."
+            .. "und abends). Nach " .. pr.tendDays .. " solchen Tagen gibt es eine erste Tendenz, ab " .. pr.hourMin
+            .. " Tagen ist sie geprüft und wird mit jedem Tag genauer."
         local now = {}
         if pr.pairDays > 0 then
             now[#now + 1] = string.format("Bisher %d %s mit 2 Uhrzeiten.", pr.pairDays, pr.pairDays == 1 and "Tag" or "Tage")
@@ -5057,7 +5064,8 @@ function Market.RhythmHints(pr)
     local enough = (pr.itemsReady or 0) > 0
     local status
     if enough then
-        status = "Genug Daten: GoldFlip prüft jetzt, ob es echte Muster gibt."
+        status = #pr.hoursOk >= 2 and "Genug Daten: Muster werden geprüft und mit jedem Tag genauer."
+            or "Erste Tendenzen möglich. Geprüft ab " .. pr.hourMin .. " Tagen, danach immer genauer."
     elseif spread then
         status = "Noch zu wenig Daten: Die Uhrzeiten zählen bei verschiedenen Items. Weiter scannen."
     elseif #pr.playHours == 0 then
@@ -5065,18 +5073,18 @@ function Market.RhythmHints(pr)
     else
         status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
     end
-    local legend = string.format("Streifen: grün = Uhrzeit zählt (%d Tage), gelb = noch zu wenige Tage.", pr.hourMin)
+    local legend = string.format("Streifen: grün = Uhrzeit geprüft (%d Tage), gelb = noch zu wenige Tage.", pr.hourMin)
 
     local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
     local tip = {}
     local function add(text, col) tip[#tip + 1] = { text, col or GREY } end
     add("Uhrzeiten", WHITE)
-    add("Verglichen werden Uhrzeiten am selben Tag. Eine Uhrzeit zählt, wenn du an " .. pr.hourMin
-        .. " Tagen zu ihr und zu einer weiteren Uhrzeit scannst.")
+    add("Verglichen werden Uhrzeiten am selben Tag. Nach " .. pr.tendDays .. " Tagen mit derselben Uhrzeit und "
+        .. "einer weiteren gibt es eine erste Tendenz, ab " .. pr.hourMin .. " Tagen ist sie geprüft.")
     if pr.pairDays > 0 then
         add(string.format("Tage mit 2 Uhrzeiten bisher: %d", pr.pairDays), pr.pairDays >= pr.hourMin and GREEN or GREY)
     end
-    if #pr.hoursOk > 0 then add("Zählt schon: " .. hours(pr.hoursOk, "und"), GREEN) end
+    if #pr.hoursOk > 0 then add("Geprüft: " .. hours(pr.hoursOk, "und"), GREEN) end
     -- weitest fortgeschrittene Uhrzeiten, tagsüber zuerst, höchstens 4
     local cand = {}
     for _, h in ipairs(pr.hoursOnce) do if (pr.hourDays[h] or 0) > 0 then cand[#cand + 1] = h end end
@@ -5104,12 +5112,12 @@ function Market.RhythmHints(pr)
     end
     add("")
     add("Wochentage", WHITE)
-    add("Ein Tag wird mit der Woche davor verglichen. Dafür brauchst du Scans an mehreren Tagen über etwa "
-        .. (pr.dayMin + 1) .. " Wochen; ein Scan pro Tag reicht.")
-    if #pr.daysOk > 0 then add("Zählt schon: " .. days(pr.daysOk), GREEN) end
+    add("Ein Tag wird mit den Tagen davor verglichen. Erste Tendenz nach etwa 1 Woche, geprüft nach etwa "
+        .. pr.dayMin .. " Wochen; ein Scan pro Tag reicht.")
+    if #pr.daysOk > 0 then add("Geprüft: " .. days(pr.daysOk), GREEN) end
     if #pr.daysOnce > 0 then add("Noch zu wenige Wochen: " .. days(pr.daysOnce), YELLOW) end
     add("")
-    add("Ein Muster erscheint erst, wenn der Unterschied deutlich größer ist als die übliche Preisschwankung.")
+    add("Tendenzen erscheinen früh und werden mit jedem Tag genauer. Für Snipes zählt ein Muster erst, wenn es geprüft ist.")
     return enough, status, legend, tip
 end
 
@@ -5718,7 +5726,7 @@ local function RenderRow(row, d, i, ctx)
         end
         if d.slow then text = text .. T.Hex(C.orange) .. "  langsam|r" end
         if d.instant then text = text .. T.Hex(C.muted) .. "  ohne Verlauf|r" end
-        if d.seasonRow and d.preliminary then text = text .. T.Hex(C.orange) .. "  vorläufig|r" end
+        if d.seasonRow and d.preliminary then text = text .. T.Hex(C.orange) .. "  Tendenz|r" end
         if d.overBudget then text = text .. T.Hex(C.red) .. "  über Budget|r" end
         if d.top then text = text .. T.Hex(C.yellow) .. "  TOP-DEAL|r" end
         if Market.IsWatched(d) then text = text .. T.Hex(C.teal) .. "  gemerkt|r" end

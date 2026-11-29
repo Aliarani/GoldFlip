@@ -36,11 +36,11 @@ rec("300:0:0:0", 27, 19, 1100)
 text = show(27)
 assert(text:find("Heute schon 13 und 19 Uhr: zählt ab deinem ersten Scan morgen"), text)
 
--- 3) zwei Tage mit Vergleich, morgen der dritte
-rec("300:0:0:0", 28, 13, 1000); rec("300:0:0:0", 28, 19, 1100); rec("300:0:0:0", 29, 12, 1000)
+-- 3) ein Tag mit Vergleich, heute erst eine Uhrzeit
+rec("300:0:0:0", 29, 12, 1000)
 text = show(29)
 print(text)
-assert(text:find("Bisher 2 Tage mit 2 Uhrzeiten"), "Fortschritt")
+assert(text:find("Bisher 1 Tag mit 2 Uhrzeiten") and text:find("erste Tendenz"), "Fortschritt")
 assert(not ns.Market.RhythmHints(L.RhythmProgress(d, at(29, 22))), "noch rotes X")
 
 -- 4) Uhrzeiten zählen bei verschiedenen Items

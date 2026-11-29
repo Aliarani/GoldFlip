@@ -158,7 +158,7 @@ assert(said(chat7, "Rhythmus%-Daten konnten nicht geladen werden") and said(chat
 local _, _, chat8 = session({ main = nil, rhythm = nil, addon = true }, nil)
 assert(not said(chat8, "Achtung"), "keine Fehlalarme bei Neuinstallation")
 
--- F) Nur geprüfte Muster: deutlich und an genug Tagen verglichen; zu wenige Tage erscheinen nicht
+-- F) Geprüfte Muster zuerst, Tendenzen nach 2 Tagen markiert; nur geprüfte zählen für Snipes
 session({ main = main5, rhythm = rh5, addon = true }, function(ns, d, F)
   wipe(d.season)
   local base = os.time({ year = 2026, month = 11, day = 2, hour = 0, min = 10, sec = 0 }) -- lokale Mitternacht
@@ -166,7 +166,7 @@ session({ main = main5, rhythm = rh5, addon = true }, function(ns, d, F)
   for day = 0, 3 do for _, h in ipairs({ 2, 8, 14, 20 }) do
     ns.L.RecordSeason(d, "700:0:0:0", 700, h == 2 and 800 or 1000, 10, base + day * 86400 + h * 3600)
   end end
-  -- zu früh: nur 2 Tage zu 2 Uhrzeiten
+  -- erste Tendenz: 2 Tage zu 2 Uhrzeiten
   for day = 0, 1 do for _, h in ipairs({ 3, 15 }) do
     ns.L.RecordSeason(d, "701:0:0:0", 701, h == 3 and 500 or 1000, 10, base + day * 86400 + h * 3600)
   end end
@@ -174,15 +174,16 @@ session({ main = main5, rhythm = rh5, addon = true }, function(ns, d, F)
   local rows = ns.L.SeasonRows(d, base + 5 * 86400)
   local by = {} for _, r in ipairs(rows) do by[r.key] = r end
   assert(by["700:0:0:0"] and not by["700:0:0:0"].preliminary and by["700:0:0:0"].hourDays == 4, "geprüftes Muster")
-  assert(not by["701:0:0:0"], "2 Tage reichen nicht")
+  assert(by["701:0:0:0"] and by["701:0:0:0"].preliminary and by["701:0:0:0"].hourDays == 2, "Tendenz nach 2 Tagen")
   d.finance.view = "RHYTHM"; TabsByID(F).FINANCE.scripts.OnClick(TabsByID(F).FINANCE)
   local shown = {}
   for _, r in ipairs(F.rows) do if r.shown and type(rawget(r, "deal")) == "table" then shown[#shown + 1] = r end end
-  assert(#shown == 1 and shown[1].deal.key == "700:0:0:0" and not shown[1].name.text:find("vorläufig"))
-  shown[1].scripts.OnEnter(shown[1])
+  assert(#shown == 2 and shown[1].deal.key == "700:0:0:0" and not shown[1].name.text:find("Tendenz"), "geprüft zuerst")
+  assert(shown[2].name.text:find("Tendenz"), "Tendenz markiert")
+  shown[1].scripts.OnEnter(shown[1]); shown[2].scripts.OnEnter(shown[2])
   print("Fußzeile:", F.summary.text)
-  assert(not F.summary.text:find("vorläufig"))
-  assert(ns.L.SeasonFactor(d, "701:0:0:0", base + 3 * 3600) == nil, "ohne Muster kein Faktor")
+  assert(F.summary.text:find("1 davon Tendenz"), F.summary.text)
+  assert(ns.L.SeasonFactor(d, "701:0:0:0", base + 6 * 86400 + 3 * 3600) == nil, "Tendenz: kein Faktor")
   assert(ns.L.SeasonFactor(d, "700:0:0:0", base + 6 * 86400 + 2 * 3600) < 0.9, "Faktor um 2 Uhr")
 end)
 

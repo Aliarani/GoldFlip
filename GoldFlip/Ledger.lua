@@ -743,25 +743,40 @@ do
         return f
     end
 
-    local function ScanBuckets(buckets, from, to, need, avgP, avgQ, outP, outQ, outB)
-        local lo, hi, loK, hiK, supK, supV, covered, real = nil, nil, nil, nil, nil, nil, 0, false
+    -- Zwei Stufen: "geprüft" (genug Tage und deutlich größer als die Schwankung) und vorher eine
+    -- "Tendenz" (Uhrzeit: 2 Tage mit gleicher Richtung und mind. 5 %; Wochentag: 1 Vergleich mit
+    -- mind. 10 %). Tendenzen werden angezeigt und mit jedem Tag genauer, Snipes nutzen sie nicht.
+    local TEND = { h = { n = 2, eff = log(1.05) }, w = { n = 1, eff = log(1.10) } }
+    L.SEASON_TEND_HOURS, L.SEASON_TEND_WEEKS = TEND.h.n, TEND.w.n
+
+    local function ScanBuckets(buckets, from, to, need, tend, avgP, avgQ, outP, outQ, outB)
+        local r = { covered = 0, sureCov = 0, any = false, sig = false }
         for k = from, to do
-            local mean, se, sig, qm = Stats(buckets[k], need)
+            local b = buckets[k]
+            local mean, se, sig, qm = Stats(b, tend.n)
+            local sure = mean and b.n >= need and sig
+            -- Tendenz nur, solange für die Prüfung noch Tage fehlen; danach entscheidet allein die Prüfung
+            local isTend = mean and b.n < need and abs(mean) >= tend.eff and (b.n == 1 or abs(mean) >= se)
             if mean then
-                covered = covered + 1
+                r.covered = r.covered + 1
+                if b.n >= need then r.sureCov = r.sureCov + 1 end
                 outP[#outP + 1] = (exp(mean) - 1) * 100
                 outQ[#outQ + 1] = (exp(qm) - 1) * 100
                 outB[#outB + 1] = { p = avgP * exp(mean), q = math.max(0, (avgQ + 1) * exp(qm) - 1),
-                                    n = buckets[k].n, sig = sig, se = se, mean = mean }
-                if sig then real = true end
-                if not lo or mean < lo then lo, loK = mean, k end
-                if not hi or mean > hi then hi, hiK = mean, k end
-                if not supV or qm > supV then supV, supK = qm, k end
+                                    n = b.n, sig = sure and true or false, tend = isTend and true or false,
+                                    se = se, mean = mean }
+                if sure then r.sig = true end
+                if sure or isTend then r.any = true end
+                if not r.lo or mean < r.lo then r.lo, r.loK = mean, k end
+                if not r.hi or mean > r.hi then r.hi, r.hiK = mean, k end
+                if not r.supV or qm > r.supV then r.supV, r.supK = qm, k end
             else
                 outP[#outP + 1], outQ[#outQ + 1], outB[#outB + 1] = false, false, false
             end
         end
-        return lo, hi, loK, hiK, supK, covered, real
+        r.real = r.covered >= 2 and r.any
+        r.sure = r.sureCov >= 2 and r.sig
+        return r
     end
 
     -- Auswertung für ein Item: Abweichung je Fach, beste Kauf- und Verkaufszeit
@@ -776,25 +791,24 @@ do
         end
         local p = { avgPrice = avgP, avgQty = avgQ, samples = s.all.n or 0,
                     hourDev = {}, hourQty = {}, hourBuckets = {}, dayDev = {}, dayQty = {}, dayBuckets = {} }
-        local hLo, hHi, hLoK, hHiK, hSup, hCov, hReal =
-            ScanBuckets(s.h, 0, 23, HOUR_MIN, avgP, avgQ, p.hourDev, p.hourQty, p.hourBuckets)
-        local dLo, dHi, dLoK, dHiK, dSup, dCov, dReal =
-            ScanBuckets(s.w, 0, 6, DAY_MIN, avgP, avgQ, p.dayDev, p.dayQty, p.dayBuckets)
-        p.hoursCovered, p.daysCovered = hCov, dCov
-        local hourReal = hCov >= 2 and hReal
-        local dayReal = dCov >= 2 and dReal
-        p.hourEffect, p.dayEffect = hourReal and true or false, dayReal and true or false
-        if hourReal then
-            p.buyHour, p.sellHour, p.supplyHour = hLoK, hHiK, hSup
-            p.hourDays = math.min(s.h[hLoK].n, s.h[hHiK].n)
+        local hr = ScanBuckets(s.h, 0, 23, HOUR_MIN, TEND.h, avgP, avgQ, p.hourDev, p.hourQty, p.hourBuckets)
+        local dr = ScanBuckets(s.w, 0, 6, DAY_MIN, TEND.w, avgP, avgQ, p.dayDev, p.dayQty, p.dayBuckets)
+        p.hoursCovered, p.daysCovered = hr.covered, dr.covered
+        p.hourEffect, p.dayEffect = hr.real, dr.real
+        p.hourSure, p.daySure = hr.real and hr.sure, dr.real and dr.sure
+        if hr.real then
+            p.buyHour, p.sellHour, p.supplyHour = hr.loK, hr.hiK, hr.supK
+            p.hourDays = math.min(s.h[hr.loK].n, s.h[hr.hiK].n)
         end
-        if dayReal then
-            p.buyDay, p.sellDay, p.supplyDay = dLoK, dHiK, dSup
-            p.dayWeeks = math.min(s.w[dLoK].n, s.w[dHiK].n)
+        if dr.real then
+            p.buyDay, p.sellDay, p.supplyDay = dr.loK, dr.hiK, dr.supK
+            p.dayWeeks = math.min(s.w[dr.loK].n, s.w[dr.hiK].n)
         end
+        -- vorläufig (Tendenz), solange keins der gezeigten Muster geprüft ist
+        p.preliminary = not (p.hourSure or p.daySure)
         -- Ersparnis/Aufschlag: Uhrzeit- und Wochentags-Effekt zusammen (multiplikativ)
-        local buyF = exp((hourReal and hLo or 0) + (dayReal and dLo or 0))
-        local sellF = exp((hourReal and hHi or 0) + (dayReal and dHi or 0))
+        local buyF = exp((hr.real and hr.lo or 0) + (dr.real and dr.lo or 0))
+        local sellF = exp((hr.real and hr.hi or 0) + (dr.real and dr.hi or 0))
         p.buyPct = (buyF - 1) * 100
         p.sellPct = (sellF - 1) * 100
         p.spread = (sellF / buyF - 1) * 100
@@ -803,7 +817,7 @@ do
         return p
     end
 
-    -- Zeilen für die Rhythmus-Ansicht: nur Items mit deutlichem Muster
+    -- Zeilen für die Rhythmus-Ansicht: geprüfte Muster und erste Tendenzen (vorläufig)
     function L.SeasonRows(db, t)
         local out = {}
         for key in pairs(db.season or {}) do
@@ -811,7 +825,7 @@ do
             if p and (p.hourEffect or p.dayEffect) then
                 out[#out + 1] = {
                     seasonRow = true, key = key, itemID = tonumber(string.match(key, "^(%d+)")),
-                    preliminary = false,
+                    preliminary = p.preliminary,
                     profile = p, spread = p.spread, buyPct = p.buyPct, sellPct = p.sellPct,
                     price = p.avgPrice, hourDays = p.hourDays, dayWeeks = p.dayWeeks,
                     buyLabel = L.TimeLabel(p.buyDay, p.buyHour), sellLabel = L.TimeLabel(p.sellDay, p.sellHour),
@@ -1416,8 +1430,11 @@ end
 -- verglichen wurde. Spielzeiten = Uhrzeiten, zu denen du schon einmal gescannt hast; es werden
 -- nie Zeiten vorgeschlagen, zu denen du nicht online warst. Der heutige Tag wird erst beim
 -- ersten Scan am nächsten Tag ausgewertet und zählt hier gesondert (todayHours).
+-- itemsReady: Items, die schon eine Tendenz zeigen können (2 Uhrzeiten mit je 2 Tagen oder
+-- 2 Wochentage mit je einem Vergleich).
 function L.RhythmProgress(db, t)
     local HOUR_MIN, DAY_MIN = L.SEASON_HOUR_MIN, L.SEASON_DAY_MIN
+    local TH, TW = L.SEASON_TEND_HOURS, L.SEASON_TEND_WEEKS
     local hourD, dayD = {}, {}
     local itemsReady, todayHours, todayH, pairDays = 0, 0, {}, 0
     local today = tonumber(date("%Y%m%d", t or time()))
@@ -1427,13 +1444,13 @@ function L.RhythmProgress(db, t)
             for h, b in pairs(s.h or {}) do
                 if type(b) == "table" and b.n then
                     hourD[h] = math.max(hourD[h] or 0, b.n)
-                    if b.n >= HOUR_MIN then nh = nh + 1 end
+                    if b.n >= TH then nh = nh + 1 end
                 end
             end
             for w, b in pairs(s.w or {}) do
                 if type(b) == "table" and b.n then
                     dayD[w] = math.max(dayD[w] or 0, b.n)
-                    if b.n >= DAY_MIN then nw = nw + 1 end
+                    if b.n >= TW then nw = nw + 1 end
                 end
             end
             if nh >= 2 or nw >= 2 then itemsReady = itemsReady + 1 end
@@ -1458,7 +1475,7 @@ function L.RhythmProgress(db, t)
     end
     local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {}, itemsReady = itemsReady,
                 hourDays = hourD, dayWeeks = dayD, todayHours = todayHours, todayList = {},
-                hourMin = HOUR_MIN, dayMin = DAY_MIN, pairDays = pairDays }
+                hourMin = HOUR_MIN, dayMin = DAY_MIN, tendDays = TH, pairDays = pairDays }
     for h = 0, 23 do
         if todayH[h] then p.todayList[#p.todayList + 1] = h end
         local played = (hourScans[h] or 0) > 0 or (hourD[h] or 0) > 0 or todayH[h]

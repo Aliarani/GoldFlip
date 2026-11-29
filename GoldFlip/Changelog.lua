@@ -3,6 +3,13 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.30.1", items = {
+        "Rhythmus schneller: Nach 2 Tagen mit Scans zu 2 Uhrzeiten erscheint eine erste Tendenz (orange "
+            .. "markiert), ab 3 Tagen ist sie geprüft und wird mit jedem Tag genauer.",
+        "Eine Tendenz braucht an allen Tagen dieselbe Richtung und mindestens 5 % Unterschied. Für Snipes "
+            .. "zählen weiterhin nur geprüfte Muster.",
+        "Wochentage: erste Tendenz nach etwa einer Woche, geprüft nach etwa zwei.",
+    } },
     { version = "1.30.0", items = {
         "Rhythmus neu berechnet: Uhrzeiten werden nur noch am selben Tag verglichen. Ein teurer Samstag "
             .. "erscheint so nicht mehr als \"13 Uhr ist teuer\". Wochentage werden mit der Woche davor verglichen.",

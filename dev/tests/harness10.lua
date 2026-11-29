@@ -28,7 +28,7 @@ CLOCK = os.time({ year = 2025, month = 12, day = 26, hour = 21, min = 30 })
 print("Faktor Freitag:", string.format("%.2f", L.SeasonFactor(db, "1:0:0:0")))
 assert(L.SeasonFactor(db, "1:0:0:0") > 1.15)
 
--- Nur zwei Wochen: zu wenig Vergleiche für Dienstag
+-- Nur zwei Wochen: Dienstag erst einmal verglichen, also nur eine Tendenz
 local db2 = {}
 L.Init(db2)
 for day = 0, 13 do
@@ -38,5 +38,7 @@ for day = 0, 13 do
 end
 CLOCK = CLOCK + 86400; L.FinalizeSeasonDays(db2)
 local p = L.SeasonProfile(db2, "1:0:0:0")
-assert(not p.dayEffect, "Dienstag erst einmal mit der Woche davor verglichen")
+assert(p.dayEffect and not p.daySure and p.preliminary, "nach 2 Wochen: Dienstag als Tendenz, noch nicht geprüft")
+CLOCK = os.time({ year = 2025, month = 12, day = 16, hour = 15, min = 0 })
+assert(L.SeasonFactor(db2, "1:0:0:0") == nil, "Tendenz zählt nicht für Snipes")
 print("WOCHENTAGS-TEST OK")
