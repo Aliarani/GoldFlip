@@ -78,8 +78,17 @@ local blade
 for _, x in ipairs(visible()) do if x.itemID == 6002 then blade = x end end
 assert(blade, "Klinge wird angezeigt")
 print(string.format("Klinge %.1f, getragen %.1f, %+.0f %%", blade.score, blade.eqScore or -1, blade.pct or 0))
-assert(blade.unsure and blade.effectLost and blade.effectLost:find("Feuerschaden"), "Hammer-Proc als nicht bewertet markiert")
-assert(not blade.top and not blade.topCand, "kein Top-Deal, solange der Effekt nicht bewertet ist")
+assert(blade.effectLost and blade.effectLost:find("Feuerschaden"), "Hammer-Proc erkannt")
+assert(blade.effectLostValued and not blade.unsure, "Schadens-Proc geschätzt eingerechnet, nicht unsicher")
+local pdps = ns.EffectProcDps(blade.effectLost)
+assert(math.abs(pdps - 77 * 1.5 / 60) < 1e-9, "64-90 Schaden, 1,5 pro Minute: " .. tostring(pdps))
+local pw = ns.CLASSES.PALADIN.specs[2].pw.OFF
+local eqExpect = 20.9 * pw.dps + 54 * pw.sp + 15 * pw.dps * (1 / 2.2 - 1 / 2.4) + pdps * math.max(pw.dps, 3 * pw.sp)
+local eq = blade.score / (1 + blade.pct / 100)
+assert(math.abs(eq - eqExpect) < 0.05, string.format("Hammer mit Proc: %.2f, erwartet %.2f", eq, eqExpect))
+assert(ns.EffectProcDps("Benutzen: Verursacht 500 Feuerschaden.") == nil, "Benutzen wird nicht geschätzt")
+assert(ns.EffectProcDps("Chance bei Treffer: Heilt Euch um 50 Punkte.") == nil, "Proc ohne Schaden nicht geschätzt")
+assert(math.abs(ns.EffectProcDps("Chance bei Treffer: Verursacht 100 Naturschaden.") - 2.5) < 1e-9, "einzelne Schadenszahl")
 assert(blade.effectNew == nil, "Klinge selbst ohne Effekt")
 local sp
 for _, p in ipairs(blade.parts) do if p.id == "speed" then sp = p end end
@@ -88,7 +97,18 @@ assert(sp and math.abs(sp.score - 15 * w * (1 / 1.6 - 1 / 2.4)) < 0.01, "Tempo-Z
 -- Tooltip zeigt den Hinweis
 local seen
 local oldAdd = GameTooltip.AddLine
-GameTooltip.AddLine = function(self, text, ...) if type(text) == "string" and text:find("^Getragen, nicht bewertet:") then seen = true end return oldAdd(self, text, ...) end
+GameTooltip.AddLine = function(self, text, ...) if type(text) == "string" and text:find("^Getragen, eingerechnet") then seen = true end return oldAdd(self, text, ...) end
 for _, r in ipairs(GoldFlipFrame.rows) do if r.shown and type(rawget(r, "deal")) == "table" then r.scripts.OnEnter(r) end end
 assert(seen, "Hinweis im Tooltip")
+-- Proc ohne Schadenszahl: bleibt unsicher, kein Top-Deal
+DB[6003] = {"Heilhammer", 4, "Tempo 2,20", {ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 20.9, ITEM_MOD_SPELL_POWER_SHORT = 54},
+            {"Chance bei Treffer: Heilt Euch um 50 Punkte."}}
+function GetInventoryItemLink(_, slot)
+  if slot == 16 then return "|cff1eff00|Hitem:6003|h[Heilhammer]|h|r" end
+end
+GoldFlipFrame.scanBtn.scripts.OnClick(GoldFlipFrame.scanBtn); run(10)
+blade = nil
+for _, x in ipairs(visible()) do if x.itemID == 6002 then blade = x end end
+assert(blade and blade.unsure and not blade.effectLostValued, "Heil-Proc: unsicher")
+assert(not blade.top and not blade.topCand, "kein Top-Deal bei unbewertetem Effekt")
 print("ALLE EFFEKT-TESTS OK")

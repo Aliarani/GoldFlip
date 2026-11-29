@@ -3,6 +3,11 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.3", items = {
+        "Schadens-Procs (z. B. \"Chance, ... 64 bis 90 Feuerschaden\") werden jetzt grob eingerechnet: "
+            .. "Durchschnittsschaden bei etwa 1,5 Auslösungen pro Minute. Solche Upgrades sind nicht mehr unsicher.",
+        "Andere Effekte (Heilung, Benutzen, Procs ohne Schadenszahl) bleiben unbewertet und mit \"?\" markiert.",
+    } },
     { version = "1.29.2", items = {
         "Effekte wie \"Anlegen: Chance, ...\", \"Chance bei Treffer\" oder \"Benutzen\" stecken nicht in der Wertung. "
             .. "Hat dein getragenes Item so einen Effekt, ist das Upgrade jetzt mit \"?\" markiert, wird kein "

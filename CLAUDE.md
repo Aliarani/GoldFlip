@@ -93,9 +93,14 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     Siegel der Rechtschaffenheit gleicht sich das Tempo teils aus), Schurken-Nebenhand 30.
 - **Effekte:** `ns.ItemEffect(link)` findet im Tooltip Zeilen mit „Benutzen:“, „Chance bei
   Treffer:“ oder „Anlegen: Chance, …“ (nicht „Anlegen: Verringert die Chance …“, das ist ein Wert).
-  Hat ein ersetztes getragenes Item so einen Effekt, setzt `EvaluateUpgrade` `deal.effectLost`
-  und `deal.unsure` (Zeile mit „?“, kein Top-Deal). `deal.effectNew` ist der Effekt des
-  angebotenen Items; beides wird nicht gewertet, nur im Tooltip genannt.
+  **Schadens-Procs** (Zahl plus „Schaden“, kein Benutzen) schätzt `ns.EffectProcDps`:
+  Durchschnittsschaden × `ns.PROC_PPM` (1,5 pro Minute) / 60. Das passt zu Spielerberichten zu
+  Galganns Feuerhammer auf Forever (1–2 % Chance, etwa 1 % des Gesamtschadens). `ns.AddProc` legt
+  das als `stats.procdps` ab, gewichtet mit `ns.ProcWeight` = max(DPS-Gewicht, 3 × Zaubermacht).
+  Hat ein ersetztes getragenes Item einen anderen Effekt, setzt `EvaluateUpgrade`
+  `deal.effectLost` und `deal.unsure` (Zeile mit „?“, kein Top-Deal); bei einem geschätzten
+  Schadens-Proc stattdessen `deal.effectLostValued`. `deal.effectNew` ist der Effekt des
+  angebotenen Items. Der Tooltip nennt beide.
 
   Die AP kommt aus `UnitAttackPower` und wird sonst als Stufe × 18 geschätzt (`ns.swingAP`).
   `Score` hat einen 5. Parameter `hand` (`"oh"` = Nebenhand); getragene Items in Slot 17 werden

@@ -726,6 +726,7 @@ local function ItemStats(itemID, suffix, ilvl, vname)
     raw = raw or RawStats(link) or {}
     local stats, unknown = ParseStats(raw)
     ns.AddWeaponSpeed(stats, link)
+    ns.AddProc(stats, link)
     statsCache[cacheKey] = { stats = stats, approx = approx, unknown = unknown, raw = raw, at = time(), src = src }
     return stats, approx, unknown
 end
@@ -743,6 +744,7 @@ local function StatsOfLink(link)
         end
         local stats, unknown = ParseStats(raw)
         ns.AddWeaponSpeed(stats, link)
+        ns.AddProc(stats, link)
         -- Verzauberung zählt mit: sie geht beim Austauschen verloren
         local ench, text = ns.EnchantRaw(link)
         if ench then
@@ -796,6 +798,8 @@ local function Score(stats, w, equipLoc, parts, hand)
             if v > wsScore then wsScore, wsValue = v, value end
         elseif id == "dps" then
             weight = ranged and w.rdps or w.dps
+        elseif id == "procdps" then
+            weight = ns.ProcWeight(w)
         else
             weight = w[id]
         end
@@ -1147,7 +1151,11 @@ local function EvaluateUpgrade(e, ctx)
         for _, r in ipairs(repl or {}) do
             -- Proc/Benutzen-Effekt des getragenen Items steckt nicht in der Wertung: unsicher, kein Top-Deal
             local fx = r[1] and ns.ItemEffect(r[1])
-            if fx then deal.effectLost, deal.unsure = fx, true end
+            -- Schadens-Procs sind geschätzt eingerechnet (stats.procdps); andere Effekte bleiben unsicher
+            if fx then
+                deal.effectLost = fx
+                if ns.EffectProcDps(fx) then deal.effectLostValued = true else deal.unsure = true end
+            end
             local c = r[1] and statsCache[r[1]]
             if c and c.enchant then
                 deal.lostEnchant = deal.lostEnchant or {}
@@ -2627,12 +2635,17 @@ local function ShowRowTooltip(row)
                     or " (nicht eingerechnet)"), 1, 0.69, 0.25, true)
             end
         end
-        if d.effectLost then
+        local procNote = string.format(" (geschätzt mit %.1f Auslösungen pro Minute)", ns.PROC_PPM)
+        if d.effectLost and d.effectLostValued and not d.unsure then
+            GameTooltip:AddLine("Getragen, eingerechnet" .. procNote .. ": " .. d.effectLost, 0.7, 0.7, 0.7, true)
+        elseif d.effectLost then
             GameTooltip:AddLine("Getragen, nicht bewertet: " .. d.effectLost .. " Prüf selbst, ob dir der Effekt "
                 .. "mehr bringt.", 1, 0.69, 0.25, true)
         end
         if d.effectNew then
-            GameTooltip:AddLine("Nicht bewertet: " .. d.effectNew, 0.7, 0.7, 0.7, true)
+            local valued = ns.EffectProcDps(d.effectNew)
+            GameTooltip:AddLine((valued and ("Eingerechnet" .. procNote .. ": ") or "Nicht bewertet: ") .. d.effectNew,
+                0.7, 0.7, 0.7, true)
         end
         if d.top then
             GameTooltip:AddLine(string.format("TOP-DEAL: das stärkste Schnäppchen für diesen Platz (nur %.2fx Händlerpreis).",

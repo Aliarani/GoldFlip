@@ -56,7 +56,7 @@ ns.STAT_NAMES = {
     haste = "Tempo", exp = "Expertise", sp = "Zaubermacht", heal = "Heilmacht",
     mp5 = "MP5", def = "Verteidigung", dodge = "Ausweichen", parry = "Parieren",
     block = "Blocken", bv = "Blockwert", spen = "Zauberdurchschlag", dps = "Waffen-DPS",
-    rdps = "Fernkampf-DPS", wskill = "Waffenfertigkeit", speed = "Waffentempo",
+    rdps = "Fernkampf-DPS", wskill = "Waffenfertigkeit", speed = "Waffentempo", procdps = "Proc (geschätzt)",
 }
 
 -- caster = true: allgemeiner Treffer-/Krit zählt als Zauber-Treffer/-Krit
@@ -626,6 +626,44 @@ function ns.ItemEffect(link)
     -- leerer Tooltip (Itemdaten fehlen): nicht merken, später nochmal versuchen
     if got then effectCache[link] = found or false end
     return found
+end
+
+-- Schadens-Procs grob bewerten: Durchschnittsschaden * 1,5 Auslösungen pro Minute = Schaden pro
+-- Sekunde. Der Wert stammt aus Spielerberichten zu Galganns Feuerhammer auf Forever (1-2 % Chance,
+-- etwa 1 % des Gesamtschadens). Benutzen-Effekte und Procs ohne Schadenszahl bleiben unbewertet.
+ns.PROC_PPM = 1.5
+function ns.EffectProcDps(text)
+    if type(text) ~= "string" then return nil end
+    local use = (type(ITEM_SPELL_TRIGGER_ONUSE) == "string" and ITEM_SPELL_TRIGGER_ONUSE ~= "") and ITEM_SPELL_TRIGGER_ONUSE
+        or "Benutzen:"
+    if string.sub(text, 1, string.len(use)) == use then return nil end
+    local lower = string.lower(text)
+    if not (string.find(lower, "schaden", 1, true) or string.find(lower, "damage", 1, true)) then return nil end
+    local a, b = string.match(text, "(%d+) bis (%d+)")
+    if not a then a, b = string.match(text, "(%d+) to (%d+)") end
+    local avg
+    if a then
+        avg = (tonumber(a) + tonumber(b)) / 2
+    else
+        local n = string.match(text, "(%d+)%s+%S*[Ss]chaden") or string.match(text, "(%d+)%s+%S*damage")
+        avg = tonumber(n)
+    end
+    if not avg or avg <= 0 then return nil end
+    return avg * ns.PROC_PPM / 60
+end
+
+-- Ergänzt stats um procdps (geschätzter Schaden pro Sekunde eines Schadens-Procs)
+function ns.AddProc(stats, link)
+    if not stats or not link then return stats end
+    local v = ns.EffectProcDps(ns.ItemEffect(link))
+    if v then stats.procdps = v end
+    return stats
+end
+
+-- Gewicht für Proc-Schaden: wie Waffen-DPS, bei Zauberwirkern über Zaubermacht
+-- (Dauerzaubern: 1 Zaubermacht bringt grob 0,33 Schaden pro Sekunde, also 1 DPS = 3 Zaubermacht).
+function ns.ProcWeight(w)
+    return math.max(w.dps or 0, w.rdps or 0, 3 * (w.sp or 0))
 end
 
 -- Ergänzt stats um speed und speedRef (nur Waffen mit DPS, deren Tempo zählen kann)
