@@ -1,0 +1,224 @@
+# GoldFlip – Übergabe für Claude Code
+
+Antworte immer auf **Deutsch**. Texte im Addon sind ebenfalls deutsch (der Client ist deDE).
+
+## Worum es geht
+
+GoldFlip ist ein Auktionshaus-Addon für **WoW: Forever**, einen Classic+-Server mit Stufe 60
+als Obergrenze und deutschem Client. Das Addon wurde bis Version **1.29.0** in einem Chat
+entwickelt. Diese Datei fasst zusammen, was du zum Weiterarbeiten wissen musst.
+
+Wer es nutzt:
+- Hauptnutzerin spielt eine **Schutz-Paladin** (Stufe 54–55).
+- Ein Freund spielt **Furor-Krieger**.
+- Weitere Freunde bekommen das Addon über WowUp (siehe Verteilung).
+
+Was das Addon kann:
+- **Snipes:** Angebote weit unter dem Median, gegengeprüft mit Auctionator, falls installiert.
+- **Vendor-Flips:** AH-Preis unter dem Händlerpreis.
+- **Upgrades:** günstige Ausrüstung, bewertet mit Stat-Gewichten pro Klasse und Spec, inklusive
+  Top-Deals und Zufallswerten („… des Tigers“).
+- **Handwerk:** lohnt sich das Herstellen, auch für ungelernte Rezepte.
+- **Verkaufen:** Bestand aus dem Kassenbuch, Abverkaufs-Schätzung.
+- **Log und Finanzen.**
+- **Rhythmus:** Preis- und Mengenmuster nach Wochentag und Stunde.
+- **Dauerscan und Komplett-Scan.**
+- **Changelog-Knopf, Minimap-Knopf.**
+- **Export** für die REST-API und die Lua-API `GoldFlipAPI.v1`.
+
+## Repo-Struktur
+
+```
+.github/workflows/release.yml   Release-Workflow (Zip bauen + GitHub-Release)
+GoldFlip/                       das Addon
+  GoldFlip.toc                  Version, SavedVariables: GoldFlipDB, GoldFlipExport
+  Theme.lua                     Farben, Schriften, UI-Bausteine
+  Specs.lua                     Klassen/Specs, Stat-Gewichte, Waffen laut Build, Caps, Zufallswerte
+  Ledger.lua                    Kassenbuch, Rhythmus (Season), Abverkauf (Velocity)
+  Changelog.lua                 ns.CHANGELOG, neueste Version zuerst
+  GoldFlip.lua                  Hauptdatei (~6900 Zeilen): Scan, Deals, UI, Einstellungen, Export
+GoldFlip_Rhythmus/              Mini-Addon, nur damit GoldFlipRhythmDB in einer eigenen Datei landet
+GoldFlip-API/                   Python-REST-Server (nur stdlib) + openapi.yaml (OpenAPI 3.1) + Vertragstest
+dev/tests/                      Lua-Test-Harnesses mit WoW-Stubs, Render-Skripte
+```
+
+Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
+
+## Harte Regeln für den Lua-Code
+
+- **WoW nutzt Lua 5.1.** Pro Funktion sind höchstens **200 lokale Variablen** und **60 Upvalues**
+  erlaubt. `GoldFlip.lua` ist auf Dateiebene fast am Limit. Neuen Code deshalb in
+  `do ... end`-Blöcke packen und über Tabellen (`Market.X`, `ns.X`) nach außen geben, nicht als
+  neue Datei-Locals.
+- **Erlaubte Globals:**
+  - `GoldFlipDB`, `GoldFlipRhythmDB`, `GoldFlipExport`
+  - die `SLASH_*`-Globals
+  - `GoldFlipAPI`, `GoldFlip_OnAddonCompartmentClick`
+  - der Frame `GoldFlipFrame`
+
+  Keine weiteren anlegen.
+- Wird eine Funktion vor ihrer Definition gebraucht, eine Vorwärtsreferenz über
+  `Market.Name` anlegen (Beispiel: `Market.QueueEvaluate`).
+- **SavedVariables** schreibt WoW nur bei `/reload` oder Logout.
+  - `PLAYER_LOGOUT` ruft zuerst `pcall(Market.WriteExport)` auf und danach `UnbindRhythm` und
+    `UnbindRealm`.
+  - Rhythmus-Daten liegen in `GoldFlipRhythmDB`. Fehlt das Addon `GoldFlip_Rhythmus`, gibt es
+    eine Warnung und eine Sicherung.
+- **Kompatibilität:** Forever nutzt die **moderne AH-Oberfläche**. Verwendet werden
+  `C_AuctionHouse.SendSearchQuery`, `GetItemSearchResultInfo` und
+  `ITEM_SEARCH_RESULTS_UPDATED`. Die Fallbacks für das alte AH (`AUCTION_ITEM_LIST_UPDATE`,
+  `GetAuctionItemLink`) bleiben drin.
+
+## Forever-Besonderheiten
+
+- **Prozent-Boni als Wertung:** Auf Stufe 60 meldet der Client Prozent-Boni als Wertung.
+  `ns.RATING_PER_PCT` rechnet sie um:
+  `{hit=10, crit=14, shit=8, scrit=14, dodge=12, parry=20, block=5, haste=10}`.
+  Beispiel: „+1 % Krit“ kommt als 14 an und wird auf 1 % zurückgerechnet. **Waffenkunde wird
+  nicht umgerechnet**, weil die Einheit unbekannt ist.
+- **Zufallswerte:** Browse-ItemKeys haben `itemSuffix` wie 14303. Ohne echten Link liefert der
+  Client dafür keine Werte. Deshalb probiert `ItemStats` der Reihe nach:
+  1. den gelernten echten Link (`Market.RememberLink`, gelernt beim Komplett-Scan oder im
+     AH-Fenster),
+  2. selbst gebaute Links,
+  3. den Tooltip,
+  4. eine Schätzung aus dem Namen (`ns.SuffixEstimate`, markiert als „geschätzt“).
+
+  `Market.FetchRealStats` holt die echten Werte im Hintergrund per Auktionssuche nach. Die
+  Fußzeile zeigt dazu „Zufallswerte prüfen: x von y“. **Ingame noch nicht endgültig
+  verifiziert.**
+- **Caps:** Die Caps werden mit den echten Charakterwerten verrechnet
+  (`GetHitModifier`, `UnitDefense`):
+  - Treffer 8 %, Verteidigung 440 bei Schutz-Paladin.
+  - Die Stufen stehen in `ns.Tiers` und `ns.TierValue`.
+  - Der Zauber-Treffer-Cap wird nicht gelesen, weil die API unzuverlässig ist.
+
+## Wichtige Bausteine
+
+### Specs.lua
+- `ns.CLASSES`: pro Spec Gewichte `w`, `caps` und `gear`. In `gear` stehen `one`, `two`,
+  `oh` und `ranged`; `oh` ist eine Kombination aus `"dual"`, `"shield"` und `"hold"`.
+- Schutz-Paladin hat drei Profile: `pw = {DEF, BAL, OFF}`.
+- Neue Specs: `SHOCK` (Shockadin) und `SVM` (Überleben Nahkampf).
+- Hilfsfunktionen: `ns.Gear`, `ns.SpecAllows`, `ns.GearText`, `ns.TOP_DEAL`, `ns.SLOT_GROUP`,
+  `ns.PROFILES`, `ns.SUFFIX_STATS`, `ns.TooltipItemKeyStats`, `ns.EnchantRaw`.
+- Die Gewichte stammen aus den Forever-Guides (Icy Veins, Warcraft Tavern) und wurden mit
+  wowtbc.gg/warcraftforever/bis-list abgeglichen.
+
+### GoldFlip.lua – Upgrades
+- `EvaluateUpgrade`, `EquippedScore` und `UpgradeContext` (Feld `strict` = Waffen laut Build).
+- Ringe und Schmuck werden mit beiden Plätzen verglichen. Verzauberungen getragener Items
+  zählen als Verlust beim Tausch. „Charakter insgesamt“ (`charPct`) gibt die realistische
+  Verbesserung an.
+- **Top-Deal:** je Slot-Gruppe nur der beste. Die Schwellen stehen in `ns.TOP_DEAL`. Die
+  Optionen `topDeals`, `topFirst` und `db.upTopOnly` steuern Hervorhebung, Sortierung und
+  Filter.
+
+### GoldFlip.lua – Oberfläche
+- `FRAME_H` 654, zweizeilige Fußzeile (`f.status2`).
+- Kontrollraster in den Tabs Upgrades, Snipes und Vendor. Knopfbreiten richten sich nach dem
+  Inhalt (`RefreshCatControls`).
+- Einstellungen in Seiten und Karten. Schalter werden in `f:Sync` synchronisiert.
+
+### GoldFlip.lua – Export
+- `Market.WriteExport` schreibt `GoldFlipExport` mit diesen Abschnitten:
+  - `market`, `deals`, `rhythm`, `velocity`, `ledger`
+  - `finance`, `log`, `character`, `recipes`, `settings`
+- Das Format ist `schema: 1`. `GoldFlipAPI.v1` bietet `Version`, `Sections`, `Get` und `Meta`.
+- Befehle: `/gf export` startet den Export, `/gf minimap` holt den Minimap-Knopf zurück,
+  `/gf daten` gibt Diagnosedaten aus.
+
+### Ledger.lua
+- **Rhythmus:**
+  - `Blend` und `Usable` liefern Werte erst ab Messungen an mindestens 2 Tagen.
+  - `BucketBase` arbeitet mit dem Median, `RecordSeason` klemmt Ausreißer ab.
+  - `SeasonProfile` kombiniert die Effekte multiplikativ.
+- **Abverkauf:**
+  - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
+    nimmt den Median.
+  - Ein Wert erscheint erst ab 2 Fenstern.
+- **Kassenbuch:** Art `USE` für selbst genutzte Käufe. `L.CheckEquipped` nimmt angezogene
+  AH-Käufe aus dem Verkaufen-Bestand.
+
+## Tests
+
+Die Harnesses laden die echten Addon-Dateien gegen WoW-Stubs (`dev/tests/stubs.lua`). Du
+brauchst dafür irgendein Lua 5.1 bis 5.4, unter Windows z. B. `winget install DEVCOM.Lua`.
+Entwickelt wurde mit `texlua`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File dev\tests\run_tests.ps1
+```
+```bash
+bash dev/tests/run_tests.sh
+```
+
+Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
+(1. Argument Addon-Ordner, 2. Argument Testordner).
+
+- **Stub-Eigenheit:** Stub-Frames geben für **jedes unbekannte Feld eine Funktion** zurück.
+  Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
+  oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
+- **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
+  Run-Skripten erweitern; dort steht jeweils `4..44`.
+- **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
+  mitgeändert werden.
+- **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt
+  HTML-Nachbauten der Tabs. `node shot.js UPGRADES SNIPES ...` macht daraus PNGs; dafür
+  braucht es Playwright.
+- **API-Vertragstest:** `harness33` erzeugt `dev/tests/api_fixture2/GoldFlip.lua`. Danach:
+  `python GoldFlip-API/tests/test_contract.py dev/tests/api_fixture2/GoldFlip.lua`.
+  Prüft das Schema, wenn `jsonschema` installiert ist.
+
+## Neue Version veröffentlichen
+
+1. Die Version an allen Stellen hochzählen:
+   - `GoldFlip/GoldFlip.toc` (`## Version:`)
+   - `GoldFlip_Rhythmus/GoldFlip_Rhythmus.toc`
+   - oben einen neuen Eintrag in `GoldFlip/Changelog.lua`
+   - `dev/tests/harness43.lua`
+   - das Beispiel in `GoldFlip-API/README.md` und `openapi.yaml` (`addonVersion`-Beispiel)
+2. Die Tests laufen lassen.
+3. Committen und pushen:
+   `git add . ; git commit -m "GoldFlip X.Y.Z" ; git push`
+4. Release auslösen:
+   - entweder auf GitHub unter **Actions → Release → Run workflow** (liest die Version selbst
+     aus der TOC und legt den Tag `vX.Y.Z` an)
+   - oder einen Tag pushen: `git tag vX.Y.Z ; git push origin vX.Y.Z`. Passt der Tag nicht zur
+     TOC, bricht der Workflow absichtlich ab.
+5. Ergebnis: Release mit `GoldFlip-X.Y.Z-forever.zip`. WowUp zeigt allen das Update an.
+
+## Verteilung
+
+- Repo: `https://github.com/Aliarani/GoldFlip`, lokal unter `F:\GitHub\GoldFlip`. Das Repo
+  liegt direkt in diesem Ordner, nicht in `F:\GitHub`.
+- Die Freunde installieren über WowUp:
+  1. Forever-Installation hinzufügen.
+  2. **Get Addons → Install from URL** mit der Repo-Adresse.
+- CurseForge kennt keine privaten Projekte und kommt deshalb nicht in Frage.
+- **Release 1.29.0 ist erfolgreich gebaut** (Actions-Lauf #1, 29.11.2026).
+
+## Offene Punkte / nicht verifiziert
+
+- WowUp-Import noch nicht getestet. Falls WowUp für Classic-Clients einen bestimmten
+  Asset-Namen erwartet, muss der Zip-Name im Workflow angepasst werden.
+- Ob WowUp private Repos lesen kann, ist unklar. Das Repo sollte vorerst öffentlich bleiben.
+  Als Plan B gibt es die Idee eines PowerShell-Update-Skripts mit Token; es ist noch nicht
+  gebaut.
+- Zufallswerte über gelernte Links: ingame testen, ob nach einem Komplett-Scan echte Werte
+  statt „geschätzt“ erscheinen.
+- Der Workflow zeigt eine Warnung (vermutlich Node-Version von `actions/checkout@v4`). Sie ist
+  harmlos; bei Bedarf auf eine neuere Version heben.
+- Waffenkunde wird nicht umgerechnet, der Zauber-Treffer-Cap wird nicht gelesen.
+
+## Verlauf
+
+Die Versionsgeschichte steht in `GoldFlip/Changelog.lua` (wird im Spiel über den Knopf „Neu“
+angezeigt).
+
+Die größten Schritte zuletzt:
+- **1.26:** Stat-Gewichte und Waffen laut Build.
+- **1.27:** Zufallswerte, Top-Deals, Fortschrittsanzeige.
+- **1.28:** aufgeräumte Leisten, Auctionator-Gegenprobe, Rating-Umrechnung, Minimap,
+  Changelog.
+- **1.29:** Export, REST-API und OpenAPI.

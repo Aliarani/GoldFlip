@@ -1,0 +1,6 @@
+# Von den Tests erzeugt
+dev/tests/api_fixture/GoldFlip.lua
+dev/tests/api_fixture2/GoldFlip.lua
+dev/tests/render/*.html
+dev/tests/render/*.png
+__pycache__/

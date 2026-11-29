@@ -1,20 +1,20 @@
 name: Release
- 
+
 # Startet bei einem Tag wie v1.29.0 oder per Hand unter Actions -> Release -> "Run workflow".
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
- 
+
 permissions:
   contents: write
- 
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
- 
+
       - name: Version lesen
         run: |
           V=$(grep -m1 '^## Version:' GoldFlip/GoldFlip.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r[:space:]')
@@ -23,10 +23,10 @@ jobs:
             echo "Tag $GITHUB_REF_NAME passt nicht zu GoldFlip.toc (Version $V)"; exit 1
           fi
           echo "V=$V" >> "$GITHUB_ENV"
- 
+
       - name: Zip bauen (nur die beiden Addon-Ordner)
         run: zip -r "GoldFlip-$V-forever.zip" GoldFlip GoldFlip_Rhythmus -x "*/.git*"
- 
+
       - name: Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
