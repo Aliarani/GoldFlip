@@ -564,7 +564,11 @@ end
 
 -- d = an wie vielen verschiedenen Tagen das Fach gemessen wurde. Viele Scans in derselben
 -- Stunde (Dauerscan) sind keine unabhängigen Messungen; ein Muster braucht mehrere Tage.
+-- day = lokales Datum als Zahl (20261128). Ältere Daten speicherten den UTC-Tag (L.Day, ~20000):
+-- dann wechselte der Tag um 1 Uhr nachts, und ein Scan um 0:30 zählte als eigener Tag.
+-- Alte Werte werden beim nächsten Messen umgerechnet.
 local function Blend(b, price, qty, day)
+    if b.ld and b.ld < 1000000 then b.ld = tonumber(date("%Y%m%d", b.ld * 86400 + 43200)) end
     if day and b.ld ~= day then b.d, b.ld = (b.d or 0) + 1, day end
     b.n = (b.n or 0) + 1
     local a = math.max(1 / b.n, 0.15) -- erst Mittelwert, später gleitend
@@ -598,7 +602,7 @@ function L.RecordSeason(db, key, itemID, price, qty, t)
     local hour, wday = tonumber(date("%H", t)), tonumber(date("%w", t))
     s.h[hour] = s.h[hour] or {}
     s.w[wday] = s.w[wday] or {}
-    local day = L.Day(t)
+    local day = tonumber(date("%Y%m%d", t)) -- lokales Datum, passend zu Stunde und Wochentag
     Blend(s.all, price, qty, day)
     Blend(s.h[hour], price, qty, day)
     Blend(s.w[wday], price, qty, day)
@@ -1265,6 +1269,92 @@ function L.Coverage(db)
     gaps[#gaps + 1] = { label = "Wochenende", miss = weekendMiss, total = weekend }
     table.sort(gaps, function(a, b) return a.miss / a.total > b.miss / b.total end)
     return grid, covered, gaps
+end
+
+-- Fortschritt zum Rhythmus, bezogen auf deine Spielzeiten: Welche Uhrzeiten und Wochentage
+-- haben schon Messungen an 2 verschiedenen Tagen (zählen), welche erst an einem (nochmal
+-- scannen lohnt)? Spielzeiten = Uhrzeiten, zu denen du schon einmal gescannt hast; es werden
+-- nie Zeiten vorgeschlagen, zu denen du nicht online warst.
+-- Die Tage stammen aus den Rhythmus-Fächern der Items (b.d), das Maximum über alle Items.
+function L.RhythmProgress(db)
+    local hourD, dayD = {}, {}
+    for _, s in pairs(db.season or {}) do
+        if type(s) == "table" then
+            for h, b in pairs(s.h or {}) do
+                if type(b) == "table" and b.n then hourD[h] = math.max(hourD[h] or 0, b.d or 1) end
+            end
+            for w, b in pairs(s.w or {}) do
+                if type(b) == "table" and b.n then dayD[w] = math.max(dayD[w] or 0, b.d or 1) end
+            end
+        end
+    end
+    local c = db.coverage or {}
+    local hourScans, dayScans = {}, {}
+    for w = 0, 6 do
+        for h = 0, 23 do
+            local n = c[w] and c[w][h] or 0
+            if n > 0 then
+                hourScans[h] = (hourScans[h] or 0) + n
+                dayScans[w] = (dayScans[w] or 0) + n
+            end
+        end
+    end
+    local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {} }
+    for h = 0, 23 do
+        local played = (hourScans[h] or 0) > 0 or (hourD[h] or 0) > 0
+        if played then p.playHours[#p.playHours + 1] = h end
+        if (hourD[h] or 0) >= MIN_DAYS then
+            p.hoursOk[#p.hoursOk + 1] = h
+        elseif played then
+            p.hoursOnce[#p.hoursOnce + 1] = h
+        end
+    end
+    for _, w in ipairs({ 1, 2, 3, 4, 5, 6, 0 }) do -- Mo bis So
+        if (dayD[w] or 0) >= MIN_DAYS then
+            p.daysOk[#p.daysOk + 1] = w
+        elseif (dayScans[w] or 0) > 0 or (dayD[w] or 0) > 0 then
+            p.daysOnce[#p.daysOnce + 1] = w
+        end
+    end
+    -- Vorschlag: Uhrzeiten mit nur einem Tag; zuerst die, zu denen du am häufigsten online bist,
+    -- dann lieber tagsüber als nachts (0-6 Uhr), dann nah an deinem letzten Scan
+    local lastH = c.last and tonumber(date("%H", c.last))
+    local function dist(h)
+        if not lastH then return 0 end
+        local d = math.abs(h - lastH)
+        return math.min(d, 24 - d)
+    end
+    local sug = {}
+    for _, h in ipairs(p.hoursOnce) do sug[#sug + 1] = h end
+    table.sort(sug, function(a, b)
+        local na, nb = hourScans[a] or 0, hourScans[b] or 0
+        if na ~= nb then return na > nb end
+        local ya, yb = a < 7, b < 7
+        if ya ~= yb then return yb end
+        if dist(a) ~= dist(b) then return dist(a) < dist(b) end
+        return a < b
+    end)
+    p.suggest = {}
+    for i = 1, math.min(3, #sug) do p.suggest[i] = sug[i] end
+    table.sort(p.suggest)
+    p.needHours = math.max(0, 2 - #p.hoursOk)
+    p.hourOk, p.hourOnce = {}, {}
+    for _, h in ipairs(p.hoursOk) do p.hourOk[h] = true end
+    for _, h in ipairs(p.hoursOnce) do p.hourOnce[h] = true end
+    p.dayOk, p.dayOnce = {}, {}
+    for _, w in ipairs(p.daysOk) do p.dayOk[w] = true end
+    for _, w in ipairs(p.daysOnce) do p.dayOnce[w] = true end
+    return p
+end
+
+-- "15, 16 oder 17" / "Fr, Sa und So"
+function L.JoinList(items, last)
+    local n = #items
+    if n == 0 then return "" end
+    if n == 1 then return tostring(items[1]) end
+    local head = {}
+    for i = 1, n - 1 do head[i] = tostring(items[i]) end
+    return table.concat(head, ", ") .. " " .. (last or "und") .. " " .. tostring(items[n])
 end
 
 ---------------------------------------------------------------------------

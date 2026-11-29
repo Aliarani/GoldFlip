@@ -4880,13 +4880,15 @@ function Market.CreateCoverage(f)
     o.title:SetPoint("RIGHT", o, "RIGHT", -10, 0)
     o.title:SetWordWrap(false)
     local cellW = math.floor((FRAME_W - 2 * PAD - 60) / 24)
-    local cellH = 13
+    local cellH = 10
     o.cells = {}
+    o.dayLabels = {}
     for i, w in ipairs(COVER_DAYS) do
-        local y = -28 - (i - 1) * cellH
-        local lbl = T.Text(o, 10, C.muted)
-        lbl:SetPoint("TOPLEFT", 12, y)
+        local y = -26 - (i - 1) * cellH
+        local lbl = T.Text(o, 9, C.muted)
+        lbl:SetPoint("TOPLEFT", 12, y + 1)
         lbl:SetText(ns.L.WEEKDAYS_SHORT[w])
+        o.dayLabels[w] = lbl
         for h = 0, 23 do
             local cell = CreateFrame("Frame", nil, o)
             cell:SetSize(cellW - 2, cellH - 2)
@@ -4904,19 +4906,85 @@ function Market.CreateCoverage(f)
                 else
                     GameTooltip:AddLine("Noch nie gescannt", C.muted[1], C.muted[2], C.muted[3])
                 end
+                local pr = Market.rhythmProgress
+                if pr and pr.hourOk[self.h] then
+                    GameTooltip:AddLine(string.format("%02d Uhr zählt schon für den Rhythmus.", self.h), 0.4, 0.85, 0.4, true)
+                elseif pr and pr.hourOnce[self.h] then
+                    GameTooltip:AddLine(string.format("%02d Uhr erst an einem Tag gescannt: an einem anderen Tag "
+                        .. "nochmal scannen, dann zählt die Uhrzeit.", self.h), 1, 0.82, 0.2, true)
+                end
                 GameTooltip:Show()
             end)
             cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
             o.cells[#o.cells + 1] = cell
         end
     end
+    -- Streifen unter jeder Spalte: grün = Uhrzeit zählt, gelb = erst ein Tag (nochmal scannen lohnt)
+    local markY = -26 - 7 * cellH - 1
+    o.marks = {}
+    for h = 0, 23 do
+        local m = o:CreateTexture(nil, "ARTWORK")
+        m:SetSize(cellW - 2, 3)
+        m:SetPoint("TOPLEFT", 40 + h * cellW, markY)
+        m:Hide()
+        o.marks[h] = m
+    end
     for h = 0, 23, 3 do
-        local lbl = T.Text(o, 10, C.muted)
-        lbl:SetPoint("TOPLEFT", 40 + h * cellW, -28 - 7 * cellH - 2)
+        local lbl = T.Text(o, 9, C.muted)
+        lbl:SetPoint("TOPLEFT", 40 + h * cellW, markY - 5)
         lbl:SetText(string.format("%02d", h))
     end
+    -- Zwei Hinweiszeilen: Uhrzeiten und Wochentage
+    o.hintH = T.Text(o, 10, C.text)
+    o.hintH:SetPoint("TOPLEFT", 12, markY - 18)
+    o.hintH:SetPoint("RIGHT", o, "RIGHT", -10, 0)
+    o.hintH:SetWordWrap(false)
+    o.hintD = T.Text(o, 10, C.muted)
+    o.hintD:SetPoint("TOPLEFT", 12, markY - 31)
+    o.hintD:SetPoint("RIGHT", o, "RIGHT", -10, 0)
+    o.hintD:SetWordWrap(false)
     o:Hide()
     return o
+end
+
+-- Hinweistexte zum Rhythmus-Fortschritt (nur Spielzeiten, nie Zeiten, zu denen du nicht online warst)
+function Market.RhythmHints(pr)
+    local L = ns.L
+    local function hours(list) local o = {} for i, h in ipairs(list) do o[i] = string.format("%d", h) end return o end
+    local sug = #pr.suggest > 0 and string.format(" Am besten nochmal um %s Uhr scannen, da warst du schon online.",
+        L.JoinList(hours(pr.suggest), "oder")) or ""
+    local hText
+    if #pr.hoursOk >= 3 then
+        hText = string.format("Uhrzeiten, die zählen: %s Uhr. Genug für ein Muster.", L.JoinList(hours(pr.hoursOk)))
+        if #pr.suggest > 0 then
+            hText = hText .. string.format(" Genauer wird es mit %s Uhr.", L.JoinList(hours(pr.suggest), "oder"))
+        end
+    elseif #pr.hoursOk > 0 then
+        hText = string.format("Uhrzeiten, die zählen: %s Uhr. %s%s", L.JoinList(hours(pr.hoursOk)),
+            pr.needHours > 0 and string.format("Für ein Muster fehlt noch %d, verlässlich ab 3.", pr.needHours)
+                or "Reicht für ein erstes Muster, verlässlich ab 3.", sug)
+    elseif #pr.playHours > 0 then
+        hText = "Noch keine Uhrzeit zählt: Eine Uhrzeit braucht Scans an 2 verschiedenen Tagen." .. sug
+    else
+        hText = "Noch keine Scans erfasst. Scanne zu deinen üblichen Spielzeiten an mehreren Tagen."
+    end
+    local days = {}
+    for i, w in ipairs(pr.daysOk) do days[i] = L.WEEKDAYS_SHORT[w] end
+    local once = {}
+    for i, w in ipairs(pr.daysOnce) do once[i] = L.WEEKDAYS_SHORT[w] end
+    local dText
+    if #days >= 2 then
+        dText = string.format("Wochentage, die zählen: %s.", L.JoinList(days))
+    elseif #days == 1 then
+        dText = string.format("Wochentag, der zählt: %s.", days[1])
+    else
+        dText = "Wochentage zählen ab dem zweiten Scan am selben Wochentag (eine Woche später)."
+    end
+    dText = dText .. " Dafür reicht ein Scan pro Tag, egal zu welcher Uhrzeit."
+    if #once > 0 then
+        dText = dText .. string.format(" %s: in der nächsten Woche wieder scannen.", L.JoinList(once))
+    end
+    return hText, dText
 end
 
 function Market.RefreshCoverage(o)
@@ -4939,12 +5007,30 @@ function Market.RefreshCoverage(o)
     if covered >= 168 then
         text = string.format("Scan-Abdeckung: alle 168 Stunden  ·  %s", lastTxt)
     else
-        local g = gaps[1]
-        text = string.format("Scan-Abdeckung: %d von 168 Stunden  ·  %s  ·  am meisten fehlt %s",
-            covered, lastTxt, g.label)
+        text = string.format("Scan-Abdeckung: %d von 168 Stunden  ·  %s", covered, lastTxt)
     end
     text = text .. T.Hex(C.muted) .. "  ·  " .. (db.realmKey or "?") .. "|r"
     o.title:SetText(text)
+    -- Fortschritt zum Rhythmus: Spalten markieren, Wochentage einfärben, Hinweise
+    local pr = ns.L.RhythmProgress(db)
+    Market.rhythmProgress = pr
+    for h = 0, 23 do
+        local m = o.marks[h]
+        if pr.hourOk[h] then
+            m:SetColorTexture(0.4, 0.85, 0.4, 0.9); m:Show()
+        elseif pr.hourOnce[h] then
+            m:SetColorTexture(1, 0.82, 0.2, 0.8); m:Show()
+        else
+            m:Hide()
+        end
+    end
+    for w, lbl in pairs(o.dayLabels) do
+        local col = pr.dayOk[w] and { 0.4, 0.85, 0.4 } or (pr.dayOnce[w] and { 1, 0.82, 0.2 }) or C.muted
+        lbl:SetTextColor(col[1], col[2], col[3])
+    end
+    local hText, dText = Market.RhythmHints(pr)
+    o.hintH:SetText(hText)
+    o.hintD:SetText(dText)
     o.covered, o.gaps = covered, gaps
     return covered, gaps
 end

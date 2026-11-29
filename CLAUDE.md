@@ -171,6 +171,14 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `Blend` und `Usable` liefern Werte erst ab Messungen an mindestens 2 Tagen.
   - `BucketBase` arbeitet mit dem Median, `RecordSeason` klemmt Ausreißer ab.
   - `SeasonProfile` kombiniert die Effekte multiplikativ.
+  - Die Tage je Fach (`b.d`, `b.ld`) zählen nach **lokalem Datum** (`20261128`). Bis 1.29.2 war es
+    der UTC-Tag (`L.Day`), dann zählte ein Scan um 0:30 als eigener Tag; `Blend` rechnet alte
+    Werte beim nächsten Messen um.
+  - `L.RhythmProgress` sagt, welche Uhrzeiten und Wochentage schon zählen (Tage ≥ 2, Maximum über
+    alle Items) und schlägt nur Uhrzeiten vor, zu denen schon gescannt wurde (Spielzeiten):
+    zuerst häufig gespielte, dann tagsüber vor 0–6 Uhr, dann nah am letzten Scan. Die
+    Scan-Abdeckung zeigt das als Streifen unter den Spalten (grün zählt, gelb erst ein Tag),
+    farbige Wochentage und zwei Hinweiszeilen (`Market.RhythmHints`).
 - **Abverkauf:**
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
@@ -198,7 +206,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..48`.
+  Run-Skripten erweitern; dort steht jeweils `4..49`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt
