@@ -1,0 +1,32 @@
+# Baut bei jedem Versions-Tag (z. B. v1.29.0) das Addon-Zip und veröffentlicht es als GitHub-Release.
+# WowUp findet das Zip über die Endung "-forever" und bietet deinen Freunden das Update an.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version prüfen
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          grep -q "^## Version: $V" GoldFlip/GoldFlip.toc || { echo "GoldFlip.toc hat nicht Version $V"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"
+
+      - name: Zip bauen (nur die beiden Addon-Ordner)
+        run: zip -r "GoldFlip-$V-forever.zip" GoldFlip GoldFlip_Rhythmus -x "*/.git*"
+
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "GoldFlip-$V-forever.zip" \
+            --title "GoldFlip $V" --generate-notes
