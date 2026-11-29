@@ -1,6 +1,7 @@
 name: Release
 
 # Startet bei einem Tag wie v1.29.0 oder per Hand unter Actions -> Release -> "Run workflow".
+# WowUp findet das Zip über die Endung "-forever" und bietet den Freunden das Update an.
 on:
   push:
     tags: ["v*"]
@@ -13,7 +14,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version lesen
         run: |

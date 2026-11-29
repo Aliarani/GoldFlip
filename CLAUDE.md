@@ -85,8 +85,8 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   4. eine Schätzung aus dem Namen (`ns.SuffixEstimate`, markiert als „geschätzt“).
 
   `Market.FetchRealStats` holt die echten Werte im Hintergrund per Auktionssuche nach. Die
-  Fußzeile zeigt dazu „Zufallswerte prüfen: x von y“. **Ingame noch nicht endgültig
-  verifiziert.**
+  Fußzeile zeigt dazu „Zufallswerte prüfen: x von y“. Ingame verifiziert (29.11.2026):
+  Nach einem Komplett-Scan erscheinen echte Werte statt „geschätzt“.
 - **Caps:** Die Caps werden mit den echten Charakterwerten verrechnet
   (`GetHitModifier`, `UnitDefense`):
   - Treffer 8 %, Verteidigung 440 bei Schutz-Paladin.
@@ -177,7 +177,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
    - `GoldFlip_Rhythmus/GoldFlip_Rhythmus.toc`
    - oben einen neuen Eintrag in `GoldFlip/Changelog.lua`
    - `dev/tests/harness43.lua`
-   - das Beispiel in `GoldFlip-API/README.md` und `openapi.yaml` (`addonVersion`-Beispiel)
+   - das Beispiel in `GoldFlip-API/README.md` und `GoldFlip-API/openapi.yaml` (`addonVersion`-Beispiel)
 2. Die Tests laufen lassen.
 3. Committen und pushen:
    `git add . ; git commit -m "GoldFlip X.Y.Z" ; git push`
@@ -197,18 +197,13 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   2. **Get Addons → Install from URL** mit der Repo-Adresse.
 - CurseForge kennt keine privaten Projekte und kommt deshalb nicht in Frage.
 - **Release 1.29.0 ist erfolgreich gebaut** (Actions-Lauf #1, 29.11.2026).
+- Der Import über WowUp funktioniert (getestet am 29.11.2026). Der Zip-Name passt.
 
 ## Offene Punkte / nicht verifiziert
 
-- WowUp-Import noch nicht getestet. Falls WowUp für Classic-Clients einen bestimmten
-  Asset-Namen erwartet, muss der Zip-Name im Workflow angepasst werden.
 - Ob WowUp private Repos lesen kann, ist unklar. Das Repo sollte vorerst öffentlich bleiben.
   Als Plan B gibt es die Idee eines PowerShell-Update-Skripts mit Token; es ist noch nicht
   gebaut.
-- Zufallswerte über gelernte Links: ingame testen, ob nach einem Komplett-Scan echte Werte
-  statt „geschätzt“ erscheinen.
-- Der Workflow zeigt eine Warnung (vermutlich Node-Version von `actions/checkout@v4`). Sie ist
-  harmlos; bei Bedarf auf eine neuere Version heben.
 - Waffenkunde wird nicht umgerechnet, der Zauber-Treffer-Cap wird nicht gelesen.
 
 ## Verlauf
