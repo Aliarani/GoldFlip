@@ -3,6 +3,16 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.5", items = {
+        "Snipes: Ist der Markt gefallen (die letzten 3 Scans waren billiger als der Median), wird mit dem "
+            .. "neuen Preis gerechnet statt mit dem alten Median. Der Tooltip zeigt \"Letzte 3 Scans\".",
+        "Snipes: Die Auctionator-Gegenprobe greift schon ab dem doppelten Preis, das übrige Angebot aus dem "
+            .. "Komplett-Scan gilt 6 Stunden als Obergrenze.",
+        "Rhythmus: Ein angehaltener Scan (Klick auf eine Zeile, Suche über Auctionator) zählt jetzt auch für "
+            .. "die Items, nicht nur für die Abdeckung.",
+        "Rhythmus: Ist die Liste leer, steht dort der konkrete Grund (erst eine Uhrzeit, verschiedene Items "
+            .. "oder kein Preisunterschied). Das grüne OK kommt erst, wenn ein Item selbst genug Daten hat.",
+    } },
     { version = "1.29.4", items = {
         "Scan-Abdeckung lesbarer: Ein rotes Kästchen mit X heißt \"noch zu wenig Daten\", ein grünes \"OK\" heißt "
             .. "\"genug für ein Muster\". Mit der Maus darauf steht, welche Zeiten noch fehlen.",

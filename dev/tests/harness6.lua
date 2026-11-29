@@ -45,6 +45,8 @@ local ark = d.log["SNIPE|300:0:0:0"]
 assert(d.log["VENDOR|200:0:0:0"].seen == 2 and ark.seen == 2, "zweite Sichtung")
 assert(ark.price == 150000 and ark.time == t5, "besserer Fund ersetzt den alten")
 local before = ark.profit
+-- zwei Scans zum üblichen Preis dazwischen, sonst gilt der Markt als gefallen (drei tiefe Scans in Folge)
+for _ = 1, 2 do CLOCK = CLOCK + 600; scanWith({ [100]=20, [200]=3000, [300]=500000, [400]=15000 }) end
 CLOCK = CLOCK + 60
 scanWith({ [100]=20, [200]=3000, [300]=180000, [400]=15000 })
 assert(ark.profit == before and ark.price == 150000 and ark.seen == 3 and ark.last == CLOCK, "schlechterer Fund ändert Bestwert nicht")

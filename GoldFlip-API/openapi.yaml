@@ -644,7 +644,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.29.4"] }
+        addonVersion: { type: string, examples: ["1.29.5"] }
         current: { type: boolean }
 
     SectionMeta:
@@ -752,6 +752,7 @@ components:
         auctionator: { type: number, description: "Snipes: Auctionator-Preis (Gegenprobe)" }
         apCap: { type: boolean, description: "Snipes: Median wegen Auctionator begrenzt" }
         capped: { type: boolean, description: "Snipes: begrenzt auf übriges Angebot" }
+        trend: { type: integer, description: "Snipes: Median der letzten 3 Scans (Kupfer), wenn der Markt gefallen ist und damit gerechnet wird" }
         ref: { type: number, description: "Snipes: übriges Angebot jetzt" }
         instant: { type: boolean, description: "Snipes: ohne Preisverlauf" }
         deposit: { type: number }

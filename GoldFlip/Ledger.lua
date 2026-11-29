@@ -1278,14 +1278,25 @@ end
 -- Die Tage stammen aus den Rhythmus-Fächern der Items (b.d), das Maximum über alle Items.
 function L.RhythmProgress(db)
     local hourD, dayD = {}, {}
+    -- itemsReady: Items, die selbst 2 Uhrzeiten oder 2 Wochentage haben (nur die können ein
+    -- Muster zeigen; zählt 13 Uhr bei Item A und 15 Uhr bei Item B, reicht das noch nicht)
+    local itemsReady = 0
     for _, s in pairs(db.season or {}) do
         if type(s) == "table" then
+            local nh, nw = 0, 0
             for h, b in pairs(s.h or {}) do
-                if type(b) == "table" and b.n then hourD[h] = math.max(hourD[h] or 0, b.d or 1) end
+                if type(b) == "table" and b.n then
+                    hourD[h] = math.max(hourD[h] or 0, b.d or 1)
+                    if Usable(b) then nh = nh + 1 end
+                end
             end
             for w, b in pairs(s.w or {}) do
-                if type(b) == "table" and b.n then dayD[w] = math.max(dayD[w] or 0, b.d or 1) end
+                if type(b) == "table" and b.n then
+                    dayD[w] = math.max(dayD[w] or 0, b.d or 1)
+                    if Usable(b) then nw = nw + 1 end
+                end
             end
+            if nh >= 2 or nw >= 2 then itemsReady = itemsReady + 1 end
         end
     end
     local c = db.coverage or {}
@@ -1302,7 +1313,7 @@ function L.RhythmProgress(db)
     -- "gespielt" (gelb markierbar) nur, was auch im Raster zu sehen ist; die Item-Fächer allein
     -- zählen nur, wenn es noch gar keine Abdeckung gibt (z. B. ältere Daten)
     local hasCover = next(hourScans) ~= nil
-    local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {} }
+    local p = { hoursOk = {}, hoursOnce = {}, daysOk = {}, daysOnce = {}, playHours = {}, itemsReady = itemsReady }
     for h = 0, 23 do
         local played = (hourScans[h] or 0) > 0 or (not hasCover and (hourD[h] or 0) > 0)
         if played then p.playHours[#p.playHours + 1] = h end

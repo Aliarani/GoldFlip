@@ -29,6 +29,8 @@ AuctionHouseFrame = CreateFrame("Frame", nil); AuctionHouseFrame.shown = true
 d.settings.useReplicate = false
 fire("AUCTION_HOUSE_SHOW"); run(2)
 d.coverage = {}
+d.season = {}
+C_Item.GetItemInfoInstant = function(x) if type(x) == "number" then return x, "", "", "", 0, 7, 0 end end -- Handwerkswaren
 AH.pages = { {}, {}, {} }
 for p = 1, 3 do for i = 1, 5 do table.insert(AH.pages[p], { itemKey = { itemID = 100 * p + i, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }, minPrice = 1000, totalQuantity = 1 }) end end
 AH.delay = 5
@@ -40,4 +42,8 @@ ns.Market.PauseScan("Test")
 local n = 0 for ww = 0, 6 do for h = 0, 23 do if d.coverage[ww] and (d.coverage[ww][h] or 0) > 0 then n = n + 1 end end end
 print("Abdeckung nach Pause:", n)
 assert(n == 1, "angehaltener Dauerscan zählt für die Abdeckung")
+-- und die schon gesehenen Items zählen für den Rhythmus (sonst ist die Stunde markiert, zählt aber nicht)
+local seen = 0 for _ in pairs(d.season) do seen = seen + 1 end
+print("Rhythmus-Items nach Pause:", seen)
+assert(seen > 0, "angehaltener Scan zählt für den Rhythmus")
 print("ALLE ABDECKUNGS-TESTS OK")

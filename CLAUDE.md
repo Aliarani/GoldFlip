@@ -152,6 +152,14 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   Optionen `topDeals`, `topFirst` und `db.upTopOnly` steuern Hervorhebung, Sortierung und
   Filter.
 
+### GoldFlip.lua – Snipes
+- Erwarteter Preis = Median der Billigstpreise früherer Scans (× Rhythmus-Faktor). Gedeckelt durch:
+  - `e.recent` (Median der letzten 3 Scans, ab 4 Scans), wenn niedriger: Markt gefallen (`deal.trend`).
+    Ein Angebot, das 3 Scans in Folge tief liegt, ist darum kein Snipe mehr.
+  - das übrige Angebot aus dem Komplett-Scan (`lastScan.instant`): allein 30 Min. gültig, als
+    Deckel 6 Std. (`deal.capped`).
+  - Auctionator, wenn der Median mehr als das 2-fache (exakt) bzw. 3-fache beträgt (`deal.apCap`).
+
 ### GoldFlip.lua – Oberfläche
 - `FRAME_H` 654, zweizeilige Fußzeile (`f.status2`).
 - Kontrollraster in den Tabs Upgrades, Snipes und Vendor. Knopfbreiten richten sich nach dem
@@ -182,6 +190,9 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     Status-Kästchen (rot mit X = zu wenig Daten, grün mit OK = mindestens 2 Uhrzeiten oder
     Wochentage zählen) mit einer kurzen Zeile daneben, eine Legende und die Details im Tooltip
     des Kästchens. `Market.RhythmHints` liefert `enough, status, legend, tip`.
+    `enough` verlangt zusätzlich `itemsReady > 0` (ein Item hat selbst 2 Uhrzeiten oder Wochentage).
+    Ist die Liste leer, erklärt `Market.RhythmEmptyText` den konkreten Grund (eine Uhrzeit allein,
+    verschiedene Items oder Unterschied unter 5 %).
 - **Abverkauf:**
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
@@ -209,7 +220,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..49`.
+  Run-Skripten erweitern; dort steht jeweils `4..51`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

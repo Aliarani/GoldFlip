@@ -1391,19 +1391,27 @@ local function Evaluate(mode)
     wipe(deals.SNIPE)
     wipe(deals.VENDOR)
     local _, budgetFree = BudgetState()
+    -- Übriges Angebot aus dem Komplett-Scan: allein 30 Minuten gültig, als Deckel für den
+    -- Median 6 Stunden (Auktionen laufen 12 bis 48 Stunden, so tief bleibt der Markt meist)
     local instantRefs = lastScan.instant
-    if instantRefs and time() - (lastScan.instantAt or 0) > 1800 then instantRefs = nil end
+    local instantAge = time() - (lastScan.instantAt or 0)
+    if instantRefs and instantAge > 6 * 3600 then instantRefs = nil end
     for _, e in ipairs(lastScan.MARKET) do
         if not IsIgnored(e) then
             -- Snipe: Vergleich mit dem Median VOR diesem Scan und, nach einem Komplett-Scan,
             -- mit dem Rest des aktuellen Angebots (wirkt sofort, ganz ohne Verlauf)
             local ref = instantRefs and instantRefs[e.key]
             local hasHist = e.med and e.samples >= s.minSamples
+            if ref and not hasHist and instantAge > 1800 then ref = nil end
             if hasHist or ref then
                 -- Zur Uhrzeit/am Wochentag des Scans üblicher Preis, falls ein Muster bekannt ist
                 local factor = (hasHist and s.useSeason and e.season) or 1
                 local expected = hasHist and e.med * factor or ref
-                local capped = false
+                local capped, trend = false, false
+                -- Die letzten Scans waren billiger: der Markt ist gefallen, der alte Median gilt nicht mehr
+                if hasHist and e.recent and e.recent < expected then
+                    expected, trend = e.recent, true
+                end
                 if hasHist and ref and ref < expected then
                     expected, capped = ref, true -- der Markt ist gerade billiger als üblich
                 end
@@ -1414,7 +1422,7 @@ local function Evaluate(mode)
                     local ap, exact = Market.AuctionatorPrice(e)
                     if ap then
                         apPrice = ap
-                        if expected > ap * (exact and 3 or 5) then expected, apCap = ap, true end
+                        if expected > ap * (exact and 2 or 3) then expected, apCap = ap, true end
                     end
                 end
                 -- Einstellgebühr, ggf. mehrfach, wenn das Item lange braucht, bis es weggeht
@@ -1430,7 +1438,7 @@ local function Evaluate(mode)
                     AddDeal({
                         kind = "SNIPE", itemID = e.itemID, key = e.key, ilvl = e.ilvl,
                         price = e.price, target = expected, profit = profit, qty = e.qty,
-                        median = hasHist and e.med or nil, season = (factor ~= 1 and not capped) and factor or nil,
+                        median = hasHist and e.med or nil, season = (factor ~= 1 and not capped and not trend) and factor or nil, trend = trend and e.recent or nil,
                         instant = not hasHist, capped = capped, ref = ref, auctionator = apPrice, apCap = apCap,
                         deposit = dep, listings = listings, days = days, rate = rate,
                         slow = days and days > 7 or false,
@@ -1512,6 +1520,11 @@ local function StoreResults(results, mode, complete, preview)
                 local h = db.history[key]
                 e.samples = h and #h or 0
                 e.med = h and Median(h) or nil
+                -- Median der letzten drei Scans: fällt der Markt, hinkt der Gesamt-Median tagelang hinterher
+                if h and #h > 3 then
+                    local a, b, c = h[#h - 2], h[#h - 1], h[#h]
+                    e.recent = a + b + c - math.max(a, b, c) - math.min(a, b, c)
+                end
                 -- Preisverlauf nur aus vollen Markt-Scans, damit er vergleichbar bleibt
                 if recordHist then AddSample(key, price) end
                 if record then ns.L.RecordDaily(db, key, price) end
@@ -2545,6 +2558,9 @@ local function ShowRowTooltip(row)
         if d.median then
             GameTooltip:AddDoubleLine("Median früherer Scans:", Money(d.median), 1, 1, 1)
         end
+        if d.trend then
+            GameTooltip:AddDoubleLine("Letzte 3 Scans:", Money(d.trend), 1, 1, 1)
+        end
         if d.ref then
             GameTooltip:AddDoubleLine("Übriges Angebot jetzt:", Money(d.ref), 1, 1, 1)
         end
@@ -2558,6 +2574,9 @@ local function ShowRowTooltip(row)
         if d.instant then
             GameTooltip:AddLine("Noch kein Preisverlauf: Vergleich mit den übrigen Auktionen aus dem Komplett-Scan.",
                 0.7, 0.7, 0.7, true)
+        elseif d.trend and not d.capped and not d.apCap then
+            GameTooltip:AddLine("Die letzten Scans waren billiger als der Median: Der Markt ist gefallen, "
+                .. "gerechnet wird mit ihrem Preis.", 0.7, 0.7, 0.7, true)
         elseif d.capped then
             GameTooltip:AddLine("Der Markt ist gerade billiger als üblich, daher zählt das aktuelle Angebot.",
                 0.7, 0.7, 0.7, true)
@@ -4972,6 +4991,37 @@ end
 -- Hinweistexte zum Rhythmus-Fortschritt (nur Spielzeiten, nie Zeiten, zu denen du nicht online warst)
 -- Rückgabe: enough (genug Daten für ein Muster), Statuszeile, Legende, Tooltip-Zeilen
 -- ({ text, Farbe } bzw. "" für eine Leerzeile).
+-- Leere Rhythmus-Liste: sagen, woran es konkret liegt, statt nur die allgemeine Erklärung
+function Market.RhythmEmptyText()
+    local L = ns.L
+    local pr = L.RhythmProgress(db)
+    local enough = Market.RhythmHints(pr)
+    local function hours(list, word)
+        local o = {}
+        for i, h in ipairs(list) do o[i] = string.format("%d", h) end
+        return L.JoinList(o, word) .. " Uhr"
+    end
+    local out = { "Noch kein Rhythmus erkennbar." }
+    if enough then
+        out[#out + 1] = string.format("%d %s genug Daten, aber der Preis schwankt nach Uhrzeit und Wochentag um "
+            .. "weniger als 5 %%. Das ist kein Rhythmus: Dort ist es egal, wann du kaufst oder verkaufst. "
+            .. "Mit weiteren Uhrzeiten kann sich das noch ändern.",
+            pr.itemsReady or 0, (pr.itemsReady == 1) and "Item hat" or "Items haben")
+    elseif #pr.playHours == 0 then
+        out[#out + 1] = "Für Handwerksmaterialien und Verbrauchsgüter merkt sich GoldFlip bei jedem Markt-Scan Preis "
+            .. "und Angebot nach Uhrzeit und Wochentag. Scanne an mehreren Tagen zu deinen Spielzeiten."
+    else
+        local have = #pr.hoursOk > 0 and ("Zählt schon: " .. hours(pr.hoursOk, "und") .. ". ") or ""
+        out[#out + 1] = have .. "Eine Uhrzeit allein reicht nicht, ein Rhythmus entsteht erst im Vergleich: "
+            .. "Ein Item braucht mindestens 2 Uhrzeiten (jede an 2 Tagen gescannt) oder 2 Wochentage "
+            .. "(jeder in 2 Wochen gescannt)."
+        if #pr.suggest > 0 then
+            out[#out + 1] = "Am einfachsten scannst du an einem anderen Tag um " .. hours(pr.suggest, "oder") .. "."
+        end
+    end
+    return table.concat(out, "\n\n")
+end
+
 function Market.RhythmHints(pr)
     local L = ns.L
     local function hours(list)
@@ -4985,9 +5035,12 @@ function Market.RhythmHints(pr)
         return L.JoinList(o)
     end
     -- ein Item erscheint, sobald 2 Uhrzeiten oder 2 Wochentage zählen
-    local enough = #pr.hoursOk >= 2 or #pr.daysOk >= 2
+    local spread = #pr.hoursOk >= 2 or #pr.daysOk >= 2
+    local enough = spread and (pr.itemsReady == nil or pr.itemsReady > 0)
     local status
-    if #pr.hoursOk >= 3 then
+    if spread and not enough then
+        status = "Noch zu wenig Daten: Die Uhrzeiten zählen bei verschiedenen Items. Weiter scannen."
+    elseif #pr.hoursOk >= 3 then
         status = "Rhythmus verlässlich: " .. hours(pr.hoursOk) .. " zählen."
     elseif enough then
         status = "Genug Daten für ein erstes Muster. Verlässlich ab 3 Uhrzeiten."
@@ -5487,11 +5540,29 @@ end
 -- Klick auf eine Zeile oder eine andere AH-Suche: Scan anhalten, Treffer behalten.
 -- Die AH-Suche ersetzt die Browse-Ergebnisse; weiterblättern geht danach nicht.
 -- "Scan fortsetzen" startet die Abfrage neu, bisherige Treffer bleiben dabei stehen.
+function Market.RecordPartialSeason(results)
+    for _, r in ipairs(results) do
+        local itemKey = r.itemKey
+        if itemKey and itemKey.itemID and r.minPrice and r.minPrice > 0 then
+            local key = ItemKeyString(itemKey)
+            if ns.L.RecordSeason(db, key, itemKey.itemID, r.minPrice, r.totalQuantity or 0) then
+                Market.seasonCache[key] = nil
+            end
+        end
+    end
+end
+
 function Market.PauseScan(reason)
     if scan.paused then return end
     if scan.active and scan.kind ~= "REPLICATE" then
         -- schon gesehene Seiten zählen für die Abdeckung: in dieser Stunde wurde gescannt
-        if scan.mode == "MARKET" and scan.acc and #scan.acc > 0 then pcall(ns.L.RecordCoverage, db) end
+        -- und die Items darauf für den Rhythmus (jedes Item steht mit seinem Mindestpreis nur
+        -- einmal in der Liste, die Werte sind also auch bei halbem Scan vollständig). Sonst ist
+        -- die Stunde im Raster markiert, zählt aber für kein Item.
+        if scan.mode == "MARKET" and scan.acc and #scan.acc > 0 then
+            pcall(ns.L.RecordCoverage, db)
+            pcall(Market.RecordPartialSeason, scan.acc)
+        end
         scan.pausedMode, scan.pausedAuto = scan.mode, scan.auto
         scan.active = false
         scan.token = scan.token + 1 -- ausstehende Seiten und Zeitlimits verwerfen
@@ -6385,6 +6456,8 @@ RefreshUI = function()
             ui.empty:SetText(view.empty())
         elseif up then
             ui.empty:SetText(UpgradeEmptyText())
+        elseif finView == "RHYTHM" and Market.RhythmEmptyText then
+            ui.empty:SetText(Market.RhythmEmptyText())
         elseif finView then
             ui.empty:SetText(string.format(EMPTY_TEXT[finView], db.finance.range))
         else

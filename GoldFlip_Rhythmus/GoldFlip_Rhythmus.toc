@@ -2,7 +2,7 @@
 ## Title: GoldFlip |cff5cdbd1Rhythmus-Daten|r
 ## Notes: Eigene Speicherdatei für den Rhythmus (Preis und Angebot nach Uhrzeit/Wochentag) und die Scan-Abdeckung von GoldFlip. Enthält keinen Code, der etwas tut; einfach aktiviert lassen.
 ## Author: GoldFlip
-## Version: 1.29.4
+## Version: 1.29.5
 ## SavedVariables: GoldFlipRhythmDB
 ## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01
 
