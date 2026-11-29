@@ -1,0 +1,971 @@
+openapi: 3.1.0
+info:
+  title: GoldFlip API
+  version: 1.0.0
+  summary: REST-Schnittstelle für die Daten des WoW-Addons GoldFlip (WoW Forever)
+  description: |
+    Stellt alle Daten bereit, die GoldFlip ermittelt: Marktpreise, Deals (Snipes, Vendor-Flips,
+    Upgrades, Handwerk, Verkaufen), Rhythmus und Scan-Abdeckung, Abverkauf, Kassenbuch,
+    Finanzen, Fund-Log, Charakter/Stat-Gewichte, Rezepte und Einstellungen.
+
+    **Wie die Daten hierher kommen:** WoW-Addons können kein Netzwerk öffnen. GoldFlip schreibt
+    deshalb einen gegliederten Export in die gespeicherte Variable `GoldFlipExport`
+    (`WTF/Account/<Account>/SavedVariables/GoldFlip.lua`). Das Spiel schreibt diese Datei bei
+    `/reload` und beim Ausloggen. Der GoldFlip-API-Server (`goldflip_api.py`) liest sie und lädt
+    sie automatisch neu, sobald sie sich ändert. Die Schnittstelle ist darum **nur lesend** und
+    zeigt den Stand des letzten `/reload` bzw. Logouts.
+
+    **Realm/Fraktion:** GoldFlip trennt Daten nach Realm und Fraktion (z. B. `Ironforge - Alliance`).
+    Für `{realm}` kann der Schlüssel (URL-kodiert) oder `current` (zuletzt gespielt) stehen.
+
+    **Geld:** Alle Geldbeträge sind ganze bzw. gebrochene Kupfermünzen (1 Gold = 10000).
+    **Zeit:** Zeitstempel sind Unix-Sekunden.
+  license:
+    name: Nur für den persönlichen Gebrauch
+servers:
+  - url: http://127.0.0.1:8765/api/v1
+    description: Lokaler GoldFlip-API-Server (Standard)
+security:
+  - {}
+  - bearerAuth: []
+tags:
+  - name: System
+    description: Zustand des Servers und des Exports
+  - name: Realms
+    description: Realm-/Fraktions-Bereiche im Export
+  - name: Markt
+    description: Preisverlauf aus den Auktionshaus-Scans
+  - name: Deals
+    description: Aktuelle Gelegenheiten aus dem letzten Scan
+  - name: Rhythmus
+    description: Preis-Muster nach Uhrzeit/Wochentag und Scan-Abdeckung
+  - name: Abverkauf
+    description: Geschätzte Verkäufe pro Tag
+  - name: Kassenbuch
+    description: Käufe, Verkäufe und offener Bestand
+  - name: Finanzen
+    description: Auswertungen über Zeiträume
+  - name: Log
+    description: Fund-Log (gefundene Deals)
+  - name: Charakter
+    description: Charakter, Upgrade-Ziel, Stat-Gewichte und getragene Ausrüstung
+  - name: Handwerk
+    description: Erfasste Rezepte und Händlerpreise für Reagenzien
+  - name: Einstellungen
+    description: Einstellungen des Addons
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Zustand des Servers und der Exportdatei
+      description: Immer ohne Token erreichbar.
+      security: [{}]
+      responses:
+        "200":
+          description: Zustand
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /meta:
+    get:
+      tags: [System]
+      operationId: getMeta
+      summary: Allgemeine Angaben zum Export
+      responses:
+        "200":
+          description: Metadaten
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms:
+    get:
+      tags: [Realms]
+      operationId: listRealms
+      summary: Alle Realm-/Fraktions-Bereiche im Export
+      responses:
+        "200":
+          description: Liste
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RealmInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}:
+    get:
+      tags: [Realms]
+      operationId: getRealmSummary
+      summary: Übersicht eines Bereichs mit Anzahlen je Datenart
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Übersicht
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RealmSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/market/items:
+    get:
+      tags: [Markt]
+      operationId: listMarketItems
+      summary: Preisverlauf aller gescannten Items
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: search
+          in: query
+          description: Teil des Namens (ohne Groß-/Kleinschreibung)
+          schema: { type: string }
+        - name: itemId
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: category
+          in: query
+          schema: { $ref: "#/components/schemas/Category" }
+        - name: minSamples
+          in: query
+          description: Mindestanzahl Preis-Messungen
+          schema: { type: integer, minimum: 0 }
+        - name: sort
+          in: query
+          description: Sortierfeld, mit `-` absteigend
+          schema:
+            type: string
+            enum: [key, -key, median, -median, samples, -samples, last, -last, min, -min, max, -max, name, -name]
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite mit Items
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/MarketItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/market/items/{key}:
+    get:
+      tags: [Markt]
+      operationId: getMarketItem
+      summary: Preisverlauf eines Items
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: key
+          in: path
+          required: true
+          description: ItemKey `itemID:itemLevel:suffix:petSpecies`, z. B. `12360:0:0:0`
+          schema: { type: string, pattern: "^\\d+:-?\\d+:-?\\d+:\\d+$" }
+      responses:
+        "200":
+          description: Item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MarketItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/market/last-scan:
+    get:
+      tags: [Markt]
+      operationId: getLastScan
+      summary: Zeitpunkt und Art des letzten Scans
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Letzter Scan (leer, wenn noch keiner lief)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LastScan" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/deals:
+    get:
+      tags: [Deals]
+      operationId: getDealsOverview
+      summary: Anzahl und Gewinn je Deal-Art
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Übersicht
+          content:
+            application/json:
+              schema:
+                type: object
+                propertyNames: { $ref: "#/components/schemas/DealType" }
+                additionalProperties: { $ref: "#/components/schemas/DealStats" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/deals/{type}:
+    get:
+      tags: [Deals]
+      operationId: listDeals
+      summary: Deals einer Art
+      description: |
+        - `snipes`: unter dem üblichen Preis (Median früherer Scans, Rhythmus, Auctionator-Gegenprobe)
+        - `vendor`: im AH billiger als beim Händler
+        - `upgrades`: Ausrüstung, bewertet für Klasse/Spec/Spielweise
+        - `crafting`: Rezepte, deren Herstellung mit AH-Materialien lohnt
+        - `sell`: gekaufter Bestand mit Verkaufsvorschlag
+        - `ownAuctions`: eigene Auktionen
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: type
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/DealType" }
+        - name: minProfit
+          in: query
+          description: Mindestgewinn in Kupfer
+          schema: { type: number }
+        - name: topOnly
+          in: query
+          description: Nur Top-Deals (Upgrades)
+          schema: { type: boolean }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [profit, -profit, price, -price, pct, -pct, gain, -gain, ratio, -ratio, name, -name, score, -score]
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite mit Deals
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Deal" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/rhythm/patterns:
+    get:
+      tags: [Rhythmus]
+      operationId: listRhythmPatterns
+      summary: Preis-Muster nach Uhrzeit/Wochentag
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: includePreliminary
+          in: query
+          description: Auch vorläufige Muster (erst zwei Messzeiten)
+          schema: { type: boolean, default: true }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite mit Mustern, größter Unterschied zuerst
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/RhythmPattern" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/rhythm/coverage:
+    get:
+      tags: [Rhythmus]
+      operationId: getCoverage
+      summary: Scan-Abdeckung als 7×24-Raster
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Abdeckung
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Coverage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/velocity:
+    get:
+      tags: [Abverkauf]
+      operationId: listVelocity
+      summary: Geschätzte Verkäufe pro Tag
+      description: |
+        Gezählt wird, was zwischen Scans aus dem AH verschwindet (Messfenster ≥ 3 h, Median der
+        letzten Fenster). Abgelaufene Auktionen sehen genauso aus, die Werte sind eher zu hoch.
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: minPerDay
+          in: query
+          schema: { type: number, minimum: 0 }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite, schnellste zuerst
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/VelocityItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/ledger/transactions:
+    get:
+      tags: [Kassenbuch]
+      operationId: listTransactions
+      summary: Käufe, Verkäufe, Händlerverkäufe und selbst Genutztes
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: kind
+          in: query
+          schema: { $ref: "#/components/schemas/TransactionKind" }
+        - name: from
+          in: query
+          description: ab Unix-Zeit
+          schema: { type: integer, minimum: 0 }
+        - name: to
+          in: query
+          description: bis Unix-Zeit
+          schema: { type: integer, minimum: 0 }
+        - name: itemId
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite, neueste zuerst
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Transaction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/ledger/stock:
+    get:
+      tags: [Kassenbuch]
+      operationId: getStock
+      summary: Offener Bestand (gekauft, noch nicht verkauft)
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Bestand
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/finance/summary:
+    get:
+      tags: [Finanzen]
+      operationId: getFinanceSummary
+      summary: Summen für heute, 7 Tage, 30 Tage und gesamt
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Zeiträume ohne Tageswerte
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [periods]
+                properties:
+                  periods:
+                    type: array
+                    items: { $ref: "#/components/schemas/FinancePeriodTotals" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+  /realms/{realm}/finance/periods/{period}:
+    get:
+      tags: [Finanzen]
+      operationId: getFinancePeriod
+      summary: Ein Zeitraum mit Tageswerten
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: period
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/PeriodName" }
+      responses:
+        "200":
+          description: Zeitraum
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinancePeriod" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/log:
+    get:
+      tags: [Log]
+      operationId: listLog
+      summary: Fund-Log, neueste zuerst
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite mit Einträgen
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/LogEntry" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/character:
+    get:
+      tags: [Charakter]
+      operationId: getCharacter
+      summary: Charakter des letzten Logouts, Upgrade-Ziel, Gewichte, Ausrüstung
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Charakter
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Character" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/recipes:
+    get:
+      tags: [Handwerk]
+      operationId: listRecipes
+      summary: Erfasste Rezepte und Händlerpreise für Reagenzien
+      parameters:
+        - { $ref: "#/components/parameters/Realm" }
+        - name: search
+          in: query
+          description: Volltextsuche in den Rezeptdaten
+          schema: { type: string }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200":
+          description: Seite mit Rezepten
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Page" }
+                  - properties:
+                      items:
+                        type: array
+                        items: { $ref: "#/components/schemas/Recipe" }
+                      vendorPrices:
+                        type: object
+                        description: Händler-Kaufpreise je ItemID (Kupfer)
+                        additionalProperties: true
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+  /realms/{realm}/settings:
+    get:
+      tags: [Einstellungen]
+      operationId: getSettings
+      summary: Einstellungen des Addons
+      parameters: [{ $ref: "#/components/parameters/Realm" }]
+      responses:
+        "200":
+          description: Einstellungen (Schlüssel wie im Addon)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/NoExport" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Nur nötig, wenn der Server mit `--token` gestartet wurde.
+
+  parameters:
+    Realm:
+      name: realm
+      in: path
+      required: true
+      description: Realm-/Fraktions-Schlüssel (URL-kodiert) oder `current`
+      schema: { type: string, examples: [current, "Ironforge - Alliance"] }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 5000, default: 100 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  responses:
+    BadRequest:
+      description: Ungültiger Parameter
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Token fehlt oder ist falsch
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Realm, Item, Deal-Art oder Zeitraum unbekannt
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NoExport:
+      description: Exportdatei fehlt, ist leer oder nicht lesbar
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Copper:
+      type: number
+      description: Betrag in Kupfer (1 Gold = 10000)
+    UnixTime:
+      type: integer
+      description: Unix-Zeit in Sekunden
+    Category:
+      type: string
+      enum: [GEAR, TRADE, CONS, RECIPE, PET, OTHER]
+    DealType:
+      type: string
+      enum: [snipes, vendor, upgrades, crafting, sell, ownAuctions]
+    TransactionKind:
+      type: string
+      enum: [BUY, SELL, VENDOR, USE]
+    PeriodName:
+      type: string
+      enum: [today, 7d, 30d, all]
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [unknown_realm] }
+            message: { type: string }
+
+    Page:
+      type: object
+      required: [total, limit, offset, items]
+      properties:
+        total: { type: integer, description: Treffer insgesamt (nach Filtern) }
+        limit: { type: integer }
+        offset: { type: integer }
+        items: { type: array }
+
+    Health:
+      type: object
+      required: [status, file, serverVersion]
+      properties:
+        status: { type: string, enum: [ok, no_export] }
+        file: { type: string }
+        serverVersion: { type: string }
+        error: { type: [string, "null"] }
+
+    ExportMeta:
+      type: object
+      required: [schema, realms, serverVersion]
+      properties:
+        schema: { type: integer, description: Version des Exportformats, const: 1 }
+        updatedAt: { $ref: "#/components/schemas/UnixTime" }
+        lastRealm: { type: string, description: Zuletzt gespielter Bereich (Alias `current`) }
+        realms:
+          type: array
+          items: { type: string }
+        serverVersion: { type: string }
+
+    RealmInfo:
+      type: object
+      required: [realmKey, current]
+      properties:
+        realmKey: { type: string, examples: ["Ironforge - Alliance"] }
+        generatedAt: { $ref: "#/components/schemas/UnixTime" }
+        addonVersion: { type: string, examples: ["1.29.0"] }
+        current: { type: boolean }
+
+    SectionMeta:
+      type: object
+      properties:
+        schema: { type: integer }
+        addonVersion: { type: string }
+        generatedAt: { $ref: "#/components/schemas/UnixTime" }
+        realmKey: { type: string }
+
+    RealmSummary:
+      type: object
+      required: [counts]
+      properties:
+        meta: { $ref: "#/components/schemas/SectionMeta" }
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+          properties:
+            marketItems: { type: integer }
+            snipes: { type: integer }
+            vendor: { type: integer }
+            upgrades: { type: integer }
+            crafting: { type: integer }
+            sell: { type: integer }
+            ownAuctions: { type: integer }
+            rhythmPatterns: { type: integer }
+            velocityItems: { type: integer }
+            transactions: { type: integer }
+            logEntries: { type: integer }
+
+    DailyPrice:
+      type: object
+      required: [date, price]
+      properties:
+        date: { type: string, format: date }
+        price: { $ref: "#/components/schemas/Copper" }
+
+    MarketItem:
+      type: object
+      required: [key, samples, median]
+      properties:
+        key: { type: string, description: "ItemKey itemID:itemLevel:suffix:petSpecies" }
+        itemID: { type: integer }
+        itemLevel: { type: integer }
+        suffix: { type: integer, description: Zufallswerte-Nummer (0 = keine) }
+        name: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        samples: { type: integer, description: Anzahl gespeicherter Messungen }
+        median: { $ref: "#/components/schemas/Copper" }
+        min: { $ref: "#/components/schemas/Copper" }
+        max: { $ref: "#/components/schemas/Copper" }
+        last: { $ref: "#/components/schemas/Copper" }
+        daily:
+          type: array
+          description: Günstigster Preis je Tag, letzte 14 Tage
+          items: { $ref: "#/components/schemas/DailyPrice" }
+
+    LastScan:
+      type: object
+      properties:
+        t: { $ref: "#/components/schemas/UnixTime" }
+        kind: { type: string, examples: [Komplett-Scan, Scan] }
+        state: { type: string }
+      additionalProperties: true
+
+    DealStats:
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer }
+        bestProfit: { type: [number, "null"] }
+        totalProfit: { type: [number, "null"] }
+
+    StatPart:
+      type: object
+      properties:
+        stat: { type: string, examples: [sta, str, sp, hit] }
+        value: { type: number }
+        score: { type: number }
+
+    Deal:
+      type: object
+      description: |
+        Gemeinsame Felder aller Deal-Arten; je nach Art kommen weitere hinzu (siehe Beschreibungen).
+        Unbekannte Zusatzfelder sind erlaubt, damit neue Addon-Versionen kompatibel bleiben.
+      required: [kind]
+      additionalProperties: true
+      properties:
+        kind: { type: string, enum: [snipe, vendor, upgrade, craft, sell, own-auction] }
+        key: { type: string }
+        itemID: { type: integer }
+        name: { type: string }
+        suffix: { type: integer }
+        itemLevelKey: { type: integer }
+        ilvl: { type: integer, description: Itemlevel }
+        qty: { type: integer, description: Angebot gesamt }
+        price: { $ref: "#/components/schemas/Copper" }
+        target: { $ref: "#/components/schemas/Copper" }
+        profit: { $ref: "#/components/schemas/Copper" }
+        overBudget: { type: boolean }
+        # Snipes
+        median: { type: number, description: "Snipes: Median früherer Scans" }
+        season: { type: number, description: "Snipes: Rhythmus-Faktor" }
+        auctionator: { type: number, description: "Snipes: Auctionator-Preis (Gegenprobe)" }
+        apCap: { type: boolean, description: "Snipes: Median wegen Auctionator begrenzt" }
+        capped: { type: boolean, description: "Snipes: begrenzt auf übriges Angebot" }
+        ref: { type: number, description: "Snipes: übriges Angebot jetzt" }
+        instant: { type: boolean, description: "Snipes: ohne Preisverlauf" }
+        deposit: { type: number }
+        listings: { type: integer }
+        rate: { type: number, description: Abverkauf pro Tag }
+        days: { type: number, description: Tage bis zum Abverkauf des Angebots }
+        slow: { type: boolean }
+        # Upgrades
+        score: { type: number, description: "Upgrades: Wertung des Items" }
+        equipped: { type: number, description: "Upgrades: Wertung des ersetzten Teils" }
+        gain: { type: number }
+        pct: { type: number, description: "Upgrades: Verbesserung am Platz in %" }
+        charPct: { type: number, description: "Upgrades: Verbesserung des ganzen Charakters in %" }
+        ratio: { type: number, description: "Upgrades: Preis / Händlerpreis" }
+        top: { type: boolean, description: "Upgrades: Top-Deal" }
+        approx: { type: boolean, description: "Upgrades: Zufallswerte nur geschätzt" }
+        unsure: { type: boolean }
+        slotLabel: { type: string }
+        equipLoc: { type: string }
+        statParts:
+          type: array
+          items: { $ref: "#/components/schemas/StatPart" }
+        # Handwerk
+        cost: { type: number, description: "Handwerk: Materialkosten" }
+        value: { type: number }
+        margin: { type: number }
+        prof: { type: string, description: "Handwerk: Beruf" }
+        unlearned: { type: boolean }
+        learnCost: { type: number }
+        # Verkaufen
+        count: { type: integer }
+        unit: { type: number }
+
+    RhythmPattern:
+      type: object
+      required: [key, preliminary]
+      properties:
+        key: { type: string }
+        itemID: { type: integer }
+        name: { type: string }
+        preliminary: { type: boolean, description: Erst zwei Messzeiten }
+        averagePrice: { $ref: "#/components/schemas/Copper" }
+        cheapAt: { type: string, examples: ["Sa 15 Uhr"] }
+        cheapPct: { type: number, description: Abweichung vom Durchschnitt in % }
+        expensiveAt: { type: string }
+        expensivePct: { type: number }
+        spreadPct: { type: number, description: "Zur teuren Zeit so viel % teurer als zur günstigen" }
+
+    CoverageCell:
+      type: object
+      required: [weekday, hour, scans]
+      properties:
+        weekday: { type: integer, minimum: 0, maximum: 6, description: 0 = Sonntag }
+        hour: { type: integer, minimum: 0, maximum: 23 }
+        scans: { type: integer }
+
+    Coverage:
+      type: object
+      properties:
+        coveredHours: { type: integer }
+        totalHours: { type: integer, const: 168 }
+        cells:
+          type: array
+          items: { $ref: "#/components/schemas/CoverageCell" }
+        gaps:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              miss: { type: integer }
+              total: { type: integer }
+
+    VelocityItem:
+      type: object
+      required: [key, perDay]
+      properties:
+        key: { type: string }
+        itemID: { type: integer }
+        perDay: { type: number }
+        windows: { type: integer, description: Anzahl Messfenster }
+        listedNow: { type: integer }
+
+    Transaction:
+      type: object
+      required: [kind, t]
+      additionalProperties: true
+      properties:
+        id: { type: integer }
+        kind: { $ref: "#/components/schemas/TransactionKind" }
+        t: { $ref: "#/components/schemas/UnixTime" }
+        itemID: { type: integer }
+        name: { type: string }
+        count: { type: integer }
+        amount: { $ref: "#/components/schemas/Copper" }
+        effAmount: { $ref: "#/components/schemas/Copper" }
+        cut: { $ref: "#/components/schemas/Copper" }
+        profit: { $ref: "#/components/schemas/Copper" }
+        src: { type: string }
+
+    StockItem:
+      type: object
+      properties:
+        key: { type: string }
+        itemID: { type: integer }
+        name: { type: string }
+        count: { type: integer }
+        cost: { $ref: "#/components/schemas/Copper" }
+        unitCost: { $ref: "#/components/schemas/Copper" }
+        since: { $ref: "#/components/schemas/UnixTime" }
+
+    Stock:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/StockItem" }
+        totalCost: { $ref: "#/components/schemas/Copper" }
+
+    FinancePeriodTotals:
+      type: object
+      required: [period, income, expense, net]
+      properties:
+        period: { $ref: "#/components/schemas/PeriodName" }
+        from: { $ref: "#/components/schemas/UnixTime" }
+        to: { $ref: "#/components/schemas/UnixTime" }
+        income: { $ref: "#/components/schemas/Copper" }
+        expense: { $ref: "#/components/schemas/Copper" }
+        net: { $ref: "#/components/schemas/Copper" }
+        realizedProfit: { $ref: "#/components/schemas/Copper" }
+        auctionCut: { $ref: "#/components/schemas/Copper" }
+        buys: { type: integer }
+        sells: { type: integer }
+
+    FinanceDay:
+      type: object
+      properties:
+        day: { type: [string, integer], description: Tag als JJJJMMTT }
+        net: { $ref: "#/components/schemas/Copper" }
+        income: { $ref: "#/components/schemas/Copper" }
+        expense: { $ref: "#/components/schemas/Copper" }
+        flipProfit: { $ref: "#/components/schemas/Copper" }
+
+    FinancePeriod:
+      allOf:
+        - { $ref: "#/components/schemas/FinancePeriodTotals" }
+        - type: object
+          properties:
+            days:
+              type: array
+              items: { $ref: "#/components/schemas/FinanceDay" }
+
+    LogEntry:
+      type: object
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        kind: { type: string, examples: [SNIPE, VENDOR] }
+        key: { type: string }
+        itemID: { type: integer }
+        name: { type: string }
+        price: { $ref: "#/components/schemas/Copper" }
+        target: { $ref: "#/components/schemas/Copper" }
+        profit: { $ref: "#/components/schemas/Copper" }
+        qty: { type: integer }
+        seen: { type: integer, description: Wie oft gesehen }
+        first: { $ref: "#/components/schemas/UnixTime" }
+        last: { $ref: "#/components/schemas/UnixTime" }
+        time: { $ref: "#/components/schemas/UnixTime" }
+
+    EquippedItem:
+      type: object
+      properties:
+        slot: { type: integer, minimum: 1, maximum: 19 }
+        itemID: { type: integer }
+        name: { type: string }
+        link: { type: string }
+        equipLoc: { type: string }
+        score: { type: number }
+
+    Character:
+      type: object
+      properties:
+        name: { type: string }
+        class: { type: string, examples: [PALADIN] }
+        level: { type: integer }
+        faction: { type: string }
+        upgradeTarget:
+          type: object
+          properties:
+            class: { type: string }
+            spec: { type: string, examples: [PROT] }
+            profile: { type: string, enum: [OFF, BAL, DEF] }
+            level: { type: integer }
+        weights:
+          type: object
+          description: Stat-Gewichte (pro Punkt bzw. pro 1 % bei Treffer/Krit/Vermeidung)
+          additionalProperties: { type: number }
+        equipped:
+          type: array
+          items: { $ref: "#/components/schemas/EquippedItem" }
+
+    Recipe:
+      type: object
+      description: Rezeptdaten, wie GoldFlip sie im Berufsfenster erfasst
+      additionalProperties: true
+      properties:
+        recipeID: { type: [integer, string] }
+        name: { type: string }
+        prof: { type: string }
+        out: { type: integer, description: ItemID des Produkts }
+
+    Settings:
+      type: object
+      description: Einstellungen des Addons (Schlüssel wie in GoldFlip)
+      additionalProperties: true

@@ -1,0 +1,4 @@
+-- GoldFlip_Rhythmus: Datenablage für GoldFlip.
+-- Dieses Addon tut selbst nichts. Es sorgt nur dafür, dass WoW die Rhythmus-Daten
+-- in einer eigenen Datei speichert: WTF/Account/<Account>/SavedVariables/GoldFlip_Rhythmus.lua
+-- Beim Aktualisieren von GoldFlip bleibt diese Datei unberührt.

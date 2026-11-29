@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: GoldFlip
+## Title-deDE: GoldFlip - AH-Flips
+## Notes: Auction house flips for WoW: Forever: snipes, vendor flips and cheap gear upgrades.
+## Notes-deDE: AH-Flips für WoW: Forever: Snipes, Vendor-Flips und günstige Upgrades.
+## Version: 1.29.0
+## SavedVariables: GoldFlipDB, GoldFlipExport
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## AddonCompartmentFunc: GoldFlip_OnAddonCompartmentClick
+## OptionalDeps: GoldFlip_Rhythmus
+
+Theme.lua
+Specs.lua
+Ledger.lua
+Changelog.lua
+GoldFlip.lua

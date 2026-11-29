@@ -1,0 +1,117 @@
+-- GoldFlip: Änderungsprotokoll (neueste Version zuerst). Wird im Fenster über den
+-- Knopf "Neu" oben rechts angezeigt.
+local _, ns = ...
+
+ns.CHANGELOG = {
+    { version = "1.29.0", items = {
+        "Schnittstelle: Alle ermittelten Daten werden gegliedert exportiert (Markt, Deals, Rhythmus, Abverkauf, "
+            .. "Kassenbuch, Finanzen, Log, Charakter, Rezepte, Einstellungen).",
+        "Neuer GoldFlip-API-Server (Ordner GoldFlip-API) stellt den Export als REST-Schnittstelle bereit, "
+            .. "beschrieben in openapi.yaml.",
+        "Andere Addons erreichen die Daten live über GoldFlipAPI.v1.Get(\"deals\") usw.",
+        "Neuer Befehl /gf export; Schalter unter Einstellungen > Allgemein > Schnittstelle.",
+    } },
+    { version = "1.28.6", items = {
+        "Neuer Knopf \"Neu\" oben rechts: zeigt dieses Änderungsprotokoll. Er leuchtet, solange du die "
+            .. "neuesten Änderungen noch nicht angesehen hast.",
+    } },
+    { version = "1.28.5", items = {
+        "Minimap-Knopf: wird einmalig eingeblendet und auf die Standardposition gesetzt; kaputte Positionen werden abgefangen.",
+        "Meldet sich bei Minimap-Sammlern (LibDBIcon) und im Addon-Menü der Minimap an, falls vorhanden.",
+        "Neuer Befehl /gf minimap holt den Knopf jederzeit zurück.",
+    } },
+    { version = "1.28.4", items = {
+        "Prozent-Boni, die der Client als Wertung meldet (z. B. 14 Krit-Wertung = 1 %), werden richtig in Prozent umgerechnet.",
+    } },
+    { version = "1.28.3", items = {
+        "Kategorie-Knöpfe in Snipes/Vendor werden so breit wie ihr Inhalt, große Zahlen werden nicht mehr abgeschnitten.",
+    } },
+    { version = "1.28.2", items = {
+        "Snipes und Vendor bekommen dasselbe aufgeräumte Raster wie der Upgrades-Tab (Beschriftungen links, \"Alle\" vorn).",
+    } },
+    { version = "1.28.1", items = {
+        "Snipes: Gegenprobe mit Auctionator. Wirkt der Median unrealistisch hoch (lange nur ein überteuertes Angebot), "
+            .. "wird mit dem Auctionator-Preis gerechnet.",
+        "Tooltip zeigt den Auctionator-Preis.",
+    } },
+    { version = "1.28.0", items = {
+        "Upgrades-Leiste neu geordnet: Charakter, Spielweise und Filter in einem sauberen Raster.",
+    } },
+    { version = "1.27.8", items = {
+        "Fußzeile zweizeilig: Fortschritt der Zufallswerte bekommt eine eigene Zeile.",
+    } },
+    { version = "1.27.7", items = {
+        "Top-Deals stehen immer oben, egal wie sortiert ist (abschaltbar).",
+        "Neuer Knopf \"Nur Top-Deals\" im Upgrades-Tab.",
+    } },
+    { version = "1.27.6", items = {
+        "Fortschrittsanzeige mit Kreisel: \"Zufallswerte prüfen: 13 von 40\", danach \"x echt, y geschätzt\".",
+    } },
+    { version = "1.27.5", items = {
+        "Geschätzte Zufallswerte werden im Hintergrund per Auktionssuche durch echte Werte ersetzt.",
+    } },
+    { version = "1.27.4", items = {
+        "Getragene Items, deren Daten noch nicht geladen sind, zählen nicht mehr als \"ohne Werte\" (\"Getragen 0.0\").",
+    } },
+    { version = "1.27.3", items = {
+        "Verzauberungen getragener Items werden eingerechnet, weil sie beim Tausch verloren gehen.",
+    } },
+    { version = "1.27.2", items = {
+        "Top-Deal: je Platz nur das stärkste Schnäppchen.",
+        "Echte Links werden auch im neuen Auktionsfenster mitgelesen.",
+    } },
+    { version = "1.27.1", items = {
+        "Top-Deals: starke Upgrades fast zum Händlerpreis werden golden hervorgehoben (abschaltbar).",
+    } },
+    { version = "1.27.0", items = {
+        "Zufallswerte (\"... des Tigers\"): echte Werte über gelernte Links (Komplett-Scan, Auktionsfenster), "
+            .. "Tooltip, sonst Schätzung aus dem Namen.",
+    } },
+    { version = "1.26.x", items = {
+        "Stat-Gewichte für alle Specs nach den Forever-Guides (Icy Veins, Warcraft Tavern), abgeglichen mit den "
+            .. "BiS-Listen von wowtbc.gg; neue Builds Shockadin und Überleben (Nahkampf).",
+        "Waffen laut Build (z. B. Schutz-Paladin: Einhand + Schild), abschaltbar.",
+        "Ringe/Schmuck: Vergleich mit beiden Plätzen, Hinweis bei Effekt-Schmuck.",
+        "Obergrenzen mit deinen echten Werten (Treffer 8 %, Verteidigung 440), eigene Profile für Schutz-Paladin.",
+        "\"Charakter insgesamt\" im Tooltip als realistische Verbesserung.",
+        "Angezogene AH-Käufe verlassen den Verkaufen-Bestand automatisch; Rechtsklick = selbst genutzt.",
+        "Rhythmus: Ausreißer gefiltert, Muster erst nach Messungen an mehreren Tagen; klarere Spalten.",
+        "Abverkauf: robuste Schätzung über Messfenster und Median.",
+        "Dauerscan färbt die Rhythmus-Kacheln jetzt zuverlässig.",
+    } },
+    { version = "1.25.0", items = {
+        "Einstellungen neu gestaltet: Seiten, Karten, Stufenregler mit -/+ und Voreinstellungen.",
+    } },
+    { version = "1.24.0", items = {
+        "Tabs passen sich dem Inhalt an, Itemlevel-Spalte und Seltenheitsfilter bei Upgrades.",
+    } },
+    { version = "1.23.0", items = {
+        "Knöpfe sauber ausgerichtet; ungelernte Rezepte, die beim Händler oder im AH Gewinn bringen.",
+    } },
+    { version = "1.21 – 1.22", items = {
+        "Einführung (Tutorial) hinter dem ?-Knopf.",
+        "Rezeptsuche im Handwerk-Tab: lohnt sich das Herstellen mit Materialien aus dem AH?",
+    } },
+    { version = "1.20.x", items = {
+        "Items mit Zufallswerten werden im Auktionshaus direkt gefunden.",
+        "Kategorie-Filter für Snipes und Vendor; flüssigere Regler.",
+    } },
+    { version = "1.19.x", items = {
+        "Weniger Ruckler beim Scannen (virtuelle Liste, Zwischenspeicher).",
+        "Fehlerschutz beim Scan-Ende, /gf daten zur Diagnose.",
+    } },
+    { version = "1.18.x", items = {
+        "Klick auf eine Zeile pausiert den Scan statt ihn zu löschen; \"Leeren\" als eigener Knopf.",
+        "Abdeckung/Rhythmus wird bei jedem Scan aufgezeichnet; Datenverlust durch leeren Realmnamen behoben.",
+    } },
+    { version = "1.17.x", items = {
+        "Rhythmus-Daten in eigener Datei (GoldFlip_Rhythmus), bleiben bei Updates erhalten.",
+        "Gekaufte Mengen werden richtig gezählt.",
+    } },
+    { version = "1.16.0", items = {
+        "Dauerscan und Komplett-Scan mit Live-Vorschau.",
+    } },
+    { version = "1.0 – 1.15", items = {
+        "Grundfunktionen: Snipes, Vendor-Flips, Upgrades, Handwerk, Verkaufen, Log und Finanzen.",
+    } },
+}
