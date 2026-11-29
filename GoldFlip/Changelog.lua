@@ -3,6 +3,16 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.1", items = {
+        "Waffentempo zählt bei Upgrades: Waffen-Krieger, Vergeltung, Verstärkung und Jäger bevorzugen langsame "
+            .. "Waffen, Schutz-Krieger und Schutz-Paladin eine schnelle Haupthand, Schurken eine schnelle Nebenhand "
+            .. "(Gifte). Die Höhe richtet sich nach deiner Angriffskraft.",
+        "Einhandwaffen werden bei Beidhändigkeit für Haupt- und Nebenhand geprüft; der Tooltip zeigt, welche Hand "
+            .. "sie ersetzen.",
+        "Expertise wird richtig umgerechnet (10 Wertung = 1 %) statt zehnfach gezählt.",
+        "Waffenfertigkeit (z. B. \"Schwerter +1\") wird erkannt und zählt nur für Waffenarten deines Builds.",
+        "Caster haben jetzt den Zauber-Treffer-Cap von 17 %; darüber zählt Treffer kaum noch.",
+    } },
     { version = "1.29.0", items = {
         "Schnittstelle: Alle ermittelten Daten werden gegliedert exportiert (Markt, Deals, Rhythmus, Abverkauf, "
             .. "Kassenbuch, Finanzen, Log, Charakter, Rezepte, Einstellungen).",

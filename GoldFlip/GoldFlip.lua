@@ -635,8 +635,8 @@ end
 local function ParseStats(raw)
     local out, unknown = {}, nil
     for key, value in pairs(raw) do
-        local id
-        for _, p in ipairs(ns.STAT_PATTERNS) do
+        local id = ns.WeaponSkillOf(key)
+        for _, p in ipairs(id and {} or ns.STAT_PATTERNS) do
             if string.find(key, p[1], 1, true) then
                 id = p[2]
                 break
@@ -725,6 +725,7 @@ local function ItemStats(itemID, suffix, ilvl, vname)
     end
     raw = raw or RawStats(link) or {}
     local stats, unknown = ParseStats(raw)
+    ns.AddWeaponSpeed(stats, link)
     statsCache[cacheKey] = { stats = stats, approx = approx, unknown = unknown, raw = raw, at = time(), src = src }
     return stats, approx, unknown
 end
@@ -741,6 +742,7 @@ local function StatsOfLink(link)
             return {}
         end
         local stats, unknown = ParseStats(raw)
+        ns.AddWeaponSpeed(stats, link)
         -- Verzauberung zählt mit: sie geht beim Austauschen verloren
         local ench, text = ns.EnchantRaw(link)
         if ench then
@@ -759,7 +761,7 @@ local function BuildWeights(spec, profile)
     if own then
         local w = {}
         for k, v in pairs(own) do w[k] = v end
-        return w
+        return ns.FinishWeights(w, spec)
     end
     local w = {}
     for k, v in pairs(ns.BASE_DEFENSE) do w[k] = v end
@@ -778,16 +780,21 @@ local function BuildWeights(spec, profile)
             w[k] = v * off
         end
     end
-    return w
+    return ns.FinishWeights(w, spec)
 end
 
-local function Score(stats, w, equipLoc, parts)
+local function Score(stats, w, equipLoc, parts, hand)
     if not stats then return 0 end
     local ranged = ns.RANGED_LOCS[equipLoc]
     local total = 0
+    -- Waffenfertigkeit: von mehreren Waffenarten zählt nur die beste
+    local wsScore, wsValue = 0, 0
     for id, value in pairs(stats) do
         local weight
-        if id == "dps" then
+        if string.sub(id, 1, 3) == "ws:" then
+            local v = value * (w[id] or 0)
+            if v > wsScore then wsScore, wsValue = v, value end
+        elseif id == "dps" then
             weight = ranged and w.rdps or w.dps
         else
             weight = w[id]
@@ -797,6 +804,16 @@ local function Score(stats, w, equipLoc, parts)
             total = total + v
             if parts then parts[#parts + 1] = { id = (id == "dps" and ranged) and "rdps" or id, value = value, score = v } end
         end
+    end
+    if wsScore > 0 then
+        total = total + wsScore
+        if parts then parts[#parts + 1] = { id = "wskill", value = wsValue, score = wsScore } end
+    end
+    -- Waffentempo: langsame Waffen bringen mehr pro Fähigkeit (nur Specs mit spec.swing)
+    local sb = ns.SwingBonus(stats, w, equipLoc, hand)
+    if sb ~= 0 then
+        total = total + sb
+        if parts then parts[#parts + 1] = { id = "speed", value = stats.speed, score = sb } end
     end
     return total
 end
@@ -832,12 +849,12 @@ end
 -- Gibt Wertung, Beschriftung und bei Ring/Schmuck die Liste beider Plätze zurück.
 local SLOT_NAMES = { [11] = "Ring 1", [12] = "Ring 2", [13] = "Schmuck 1", [14] = "Schmuck 2" }
 -- 5. Rückgabewert: ersetzte Items als { {link, Anteil}, ... } (für Obergrenzen wie Treffer)
-local function EquippedScore(equipLoc, w, ctx, itemID)
+local function EquippedScore(equipLoc, w, ctx, itemID, cand)
     local function slotScore(slot)
         local link = GetInventoryItemLink("player", slot)
         if not link then return 0, nil end
         local _, _, _, loc = C_Item.GetItemInfoInstant(link)
-        return Score(StatsOfLink(link), w, loc), loc, link
+        return Score(StatsOfLink(link), w, loc, nil, slot == 17 and "oh" or nil), loc, link
     end
     local canDual, twoOK = ctx.canDual, ctx.twoOK ~= false
     local mh, mhLoc, mhLink = slotScore(16)
@@ -858,7 +875,14 @@ local function EquippedScore(equipLoc, w, ctx, itemID)
             return mh, "Haupthand", nil, nil, { { mhLink, 1 } }
         end
         local oh, _, ohLink = slotScore(17)
-        if oh < mh then return oh, "Nebenhand", nil, nil, { { ohLink, 1 } } end
+        -- Tempo je Hand (z. B. Haupthand langsam, Nebenhand schnell): die Waffe in beiden Händen
+        -- werten und die Hand mit dem größeren Gewinn nehmen. 6. Rückgabewert "oh" = Nebenhand.
+        if cand and ns.HandSpeedMatters(w) then
+            local asMH, asOH = Score(cand, w, equipLoc), Score(cand, w, equipLoc, nil, "oh")
+            if asOH - oh > asMH - mh then return oh, "Nebenhand", nil, nil, { { ohLink, 1 } }, "oh" end
+            return mh, "Haupthand", nil, nil, { { mhLink, 1 } }
+        end
+        if oh < mh then return oh, "Nebenhand", nil, nil, { { ohLink, 1 } }, "oh" end
         return mh, "Haupthand", nil, nil, { { mhLink, 1 } }
     elseif equipLoc == "INVTYPE_WEAPONOFFHAND" or equipLoc == "INVTYPE_SHIELD"
         or equipLoc == "INVTYPE_HOLDABLE" then
@@ -1092,7 +1116,14 @@ local function EvaluateUpgrade(e, ctx)
     if not stats then return false end
     local parts = {}
     local score = Score(stats, ctx.w, equipLoc, parts)
-    if score <= 0 then return true end
+    -- Einhandwaffe bei Beidhändigkeit: zählt das Tempo je Hand, auch als Nebenhand werten
+    local ohParts, ohScore = nil, nil
+    if equipLoc == "INVTYPE_WEAPON" and ctx.canDual and ns.HandSpeedMatters(ctx.w) then
+        ohParts = {}
+        ohScore = Score(stats, ctx.w, equipLoc, ohParts, "oh")
+        if not ctx.own and ohScore > score then score, parts = ohScore, ohParts end
+    end
+    if score <= 0 and not (ohScore and ohScore > 0) then return true end
 
     local deal = {
         kind = "UPGRADE", itemID = e.itemID, key = e.key, ilvl = e.ilvl, qty = e.qty,
@@ -1103,9 +1134,15 @@ local function EvaluateUpgrade(e, ctx)
     }
     if ctx.own then
         Market.eqMissing = false
-        local eqScore, slotLabel, alts, occupied, repl = EquippedScore(equipLoc, ctx.w, ctx, e.itemID)
+        local eqScore, slotLabel, alts, occupied, repl, hand = EquippedScore(equipLoc, ctx.w, ctx, e.itemID,
+            ohScore and stats or nil)
         if Market.eqMissing then ctx.eqMissing = true; return false end -- später nochmal
         if not eqScore then return true end
+        if hand == "oh" and ohScore then
+            score, parts = ohScore, ohParts
+            deal.score, deal.parts = score, parts
+        end
+        if score <= 0 then return true end
         for _, r in ipairs(repl or {}) do
             local c = r[1] and statsCache[r[1]]
             if c and c.enchant then
@@ -1163,7 +1200,7 @@ local function EvaluateUpgrade(e, ctx)
                     local link = GetInventoryItemLink("player", slot)
                     if link then
                         local _, _, _, loc = C_Item.GetItemInfoInstant(link)
-                        total = total + Score(StatsOfLink(link), ctx.w, loc)
+                        total = total + Score(StatsOfLink(link), ctx.w, loc, nil, slot == 17 and "oh" or nil)
                     end
                 end
             end
@@ -1219,6 +1256,32 @@ local function UpgradeContext()
                 capCur.hit = hit
             end
         end
+        -- Zaubertreffer (Caster): allgemeiner Treffer zählt mit. GetSpellHitModifier gilt nur, wenn
+        -- der Wert plausibel ist und nicht unter dem Nahkampf-Treffer liegt (sonst API-Fehler).
+        if c.shit and w.shit then
+            local cur = capCur and capCur.hit
+            if GetSpellHitModifier then
+                local ok, v = pcall(GetSpellHitModifier)
+                if ok and type(v) == "number" and v >= 0 and v < 40 and v >= (cur or 0) then cur = v end
+            end
+            if cur then
+                capCur = capCur or {}
+                capCur.shit = cur
+                if spec.caster then capCur.hit = cur end
+            end
+        end
+    end
+    -- Angriffskraft für den Tempo-Zuschlag: eigene Werte, sonst grob nach Stufe geschätzt
+    do
+        local est = TargetLevel() * 18
+        local function ap(fn)
+            if not own or not fn then return est end
+            local ok, base, pos, neg = pcall(fn, "player")
+            if not ok or type(base) ~= "number" then return est end
+            local v = base + (tonumber(pos) or 0) + (tonumber(neg) or 0)
+            return v > 0 and v or est
+        end
+        ns.swingAP.melee, ns.swingAP.ranged = ap(UnitAttackPower), ap(UnitRangedAttackPower)
     end
     return {
         cls = cls, spec = spec, own = own, canDual = canDual, strict = strict, dualBuild = dualBuild,
@@ -1725,8 +1788,8 @@ local function DumpStats(deal)
         return
     end
     for k, v in pairs(c.raw) do
-        local mapped = "nicht erkannt"
-        for _, p in ipairs(ns.STAT_PATTERNS) do
+        local mapped = ns.WeaponSkillOf(k) and ns.STAT_NAMES.wskill or "nicht erkannt"
+        for _, p in ipairs(ns.WeaponSkillOf(k) and {} or ns.STAT_PATTERNS) do
             if string.find(k, p[1], 1, true) then mapped = ns.STAT_NAMES[p[2]] or p[2]; break end
         end
         Print(string.format("  %s = %s  -> %s", k, tostring(v), mapped))
@@ -2574,10 +2637,10 @@ local function ShowRowTooltip(row)
         end
         if d.capNotes then
             for _, n in ipairs(d.capNotes) do
-                local isHit = n.stat == "hit"
+                local isHit = n.stat == "hit" or n.stat == "shit"
                 local fmt = isHit and "%.1f %%" or "%d"
-                local line = string.format("%s: du hast " .. fmt .. ", Ziel " .. fmt .. ".", isHit and "Treffer" or "Verteidigung",
-                    n.cur, n.cap)
+                local label = n.stat == "shit" and "Zaubertreffer" or (isHit and "Treffer" or "Verteidigung")
+                local line = string.format("%s: du hast " .. fmt .. ", Ziel " .. fmt .. ".", label, n.cur, n.cap)
                 if n.cand > 0 then
                     if n.useful < n.cand then
                         line = line .. string.format(" Von +" .. fmt .. " zählen +" .. fmt .. " voll, der Rest %s.",
@@ -2594,7 +2657,7 @@ local function ShowRowTooltip(row)
             local p = d.parts[i]
             local val = p.value == math.floor(p.value) and tostring(p.value) or string.format("%.1f", p.value)
             GameTooltip:AddDoubleLine("  " .. (ns.STAT_NAMES[p.id] or p.id) .. " " .. val,
-                string.format("+%.1f", p.score), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+                string.format("%+.1f", p.score), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
         end
         if d.approx then
             GameTooltip:AddLine("Zufallswerte nur aus dem Namen geschätzt. Echte Werte: Zeile anklicken (öffnet die "
@@ -6528,7 +6591,7 @@ local function Character_()
                 local _, _, _, loc = C_Item.GetItemInfoInstant(link)
                 equipped[#equipped + 1] = { slot = slot, itemID = tonumber(string.match(link, "item:(%d+)")),
                     name = string.match(link, "|h%[(.-)%]|h"), link = link, equipLoc = loc,
-                    score = Clean(Score(StatsOfLink(link), w, loc)) }
+                    score = Clean(Score(StatsOfLink(link), w, loc, nil, slot == 17 and "oh" or nil)) }
             end
         end
     end

@@ -56,7 +56,7 @@ ns.STAT_NAMES = {
     haste = "Tempo", exp = "Expertise", sp = "Zaubermacht", heal = "Heilmacht",
     mp5 = "MP5", def = "Verteidigung", dodge = "Ausweichen", parry = "Parieren",
     block = "Blocken", bv = "Blockwert", spen = "Zauberdurchschlag", dps = "Waffen-DPS",
-    rdps = "Fernkampf-DPS", wskill = "Waffenkunde",
+    rdps = "Fernkampf-DPS", wskill = "Waffenfertigkeit", speed = "Waffentempo",
 }
 
 -- caster = true: allgemeiner Treffer-/Krit zählt als Zauber-Treffer/-Krit
@@ -83,15 +83,15 @@ ns.CLASSES = {
         weapons = { AXE1, AXE2, BOW, GUN, MACE1, MACE2, POLE, SWORD1, SWORD2, STAFF, FIST, DAGGER, THROWN, XBOW },
         specs = {
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke; Zweihandwaffe
-            { id = "ARMS", name = "Waffen", tree = 1, src = "arms-warrior-melee-dps",
+            { id = "ARMS", name = "Waffen", tree = 1, src = "arms-warrior-melee-dps", swing = { two = 0.3 },
               gear = { two = W_STR2, ranged = R_PHYS }, caps = { hit = 8 },
               w = { dps = 7, hit = 14, exp = 12, crit = 11, str = 1, agi = 0.55, ap = 0.5, haste = 6, rdps = 0.3 } },
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke; zwei Einhandwaffen
-            { id = "FURY", name = "Furor", tree = 2, src = "fury-warrior-melee-dps",
+            { id = "FURY", name = "Furor", tree = 2, src = "fury-warrior-melee-dps", swing = { one = 0.1 },
               gear = { one = W_STR1, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
               w = { dps = 6, hit = 14, exp = 12, crit = 11, str = 1, agi = 0.55, ap = 0.5, haste = 7, rdps = 0.3 } },
             -- offensiv: Treffer, Expertise, Bew., Stärke, Ausd. | defensiv: Ausd., Rüstung, Bew., Ausw./Parieren, Vert.
-            { id = "PROT", name = "Schutz", tree = 3, tank = true, src = "protection-warrior-tank",
+            { id = "PROT", name = "Schutz", tree = 3, tank = true, src = "protection-warrior-tank", swing = { fastOne = 60 },
               gear = { one = { AXE1, MACE1, SWORD1, FIST, DAGGER }, oh = "shield", ranged = R_PHYS },
               caps = { hit = 8, def = 440 },
               w = { hit = 10, exp = 9, agi = 1.0, str = 0.8, ap = 0.4, dps = 2.5, crit = 5,
@@ -111,7 +111,7 @@ ns.CLASSES = {
             -- Eigene Gewichte je Spielweise nach den drei Prioritätslisten des Forever-Guides
             -- (Defensiv / Ausgewogen / Offensiv), mit Stufen: Treffer bis 8 % (Nahkampf), dann
             -- bis 17 % (Zauber); Expertise bis 6,5 %, dann bis 14 %; Verteidigung bis 440, danach weniger.
-            { id = "PROT", name = "Schutz", tree = 2, tank = true, src = "protection-paladin-tank",
+            { id = "PROT", name = "Schutz", tree = 2, tank = true, src = "protection-paladin-tank", swing = { fastOne = 50 },
               gear = { one = { MACE1, SWORD1, AXE1 }, oh = "shield" },
               tiers = { hit = { { 8, "hit" }, { 17, "hit2" } }, exp = { { 6.5, "exp" }, { 14, "exp2" } },
                         def = { { 440, "def" }, { math.huge, "def2" } } },
@@ -130,12 +130,12 @@ ns.CLASSES = {
                           parry = 3.6, dodge = 3.0, int = 0.2, bv = 0.08, dps = 3.5 },
               } },
             -- Twist: Waffenschaden > Treffer (8 %) > Expertise (6,5 %) > Zaubermacht > Stärke; Zweihandwaffe
-            { id = "RET", name = "Vergeltung", tree = 3, src = "retribution-paladin-melee-dps",
+            { id = "RET", name = "Vergeltung", tree = 3, src = "retribution-paladin-melee-dps", swing = { two = 0.15 },
               gear = { two = W_STR2 }, caps = { hit = 8 },
               w = { dps = 7, hit = 14, exp = 12, sp = 1.0, str = 0.85, crit = 9, agi = 0.5, int = 0.4, ap = 0.45 } },
             -- Shockadin: Waffen-DPS > Treffer > Zaubermacht > Krit > Expertise; Zweihand
             -- (BiS: The Unstoppable Force, Zaubermacht-Verzauberungen)
-            { id = "SHOCK", name = "Vergeltung (Shockadin)", tree = 3, src = "retribution-paladin-melee-dps",
+            { id = "SHOCK", name = "Vergeltung (Shockadin)", tree = 3, src = "retribution-paladin-melee-dps", swing = { two = 0.1 },
               gear = { two = W_STR2 }, caps = { hit = 8 },
               w = { dps = 6, hit = 13, sp = 1.1, crit = 9, exp = 8, str = 0.6, agi = 0.45, int = 0.5, ap = 0.35 } },
         },
@@ -146,20 +146,20 @@ ns.CLASSES = {
         weapons = { AXE1, AXE2, BOW, GUN, POLE, SWORD1, SWORD2, STAFF, FIST, DAGGER, THROWN, XBOW },
         specs = {
             -- Fernkampfwaffe > Treffer > Krit > Bew. > AP; Nahkampfwaffe nur Werte-Träger
-            { id = "BM", name = "Tierherrschaft", tree = 1, src = "beast-mastery-hunter-ranged-dps",
+            { id = "BM", name = "Tierherrschaft", tree = 1, src = "beast-mastery-hunter-ranged-dps", swing = { ranged = 0.15 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
               w = { rdps = 6, hit = 12, crit = 10, agi = 1, ap = 0.45, rap = 0.45, int = 0.3, dps = 0 } },
             -- wie Tierherrschaft, Int etwas über AP (Sorgfältiges Zielen)
-            { id = "MM", name = "Treffsicherheit", tree = 2, src = "marksmanship-hunter-ranged-dps",
+            { id = "MM", name = "Treffsicherheit", tree = 2, src = "marksmanship-hunter-ranged-dps", swing = { ranged = 0.2 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
               w = { rdps = 6, hit = 12, crit = 10, agi = 1, ap = 0.45, rap = 0.45, int = 0.5, dps = 0 } },
             -- Waffenschaden > Treffer > Krit > Bew. > AP, Int wichtig; Nahkampf möglich
-            { id = "SV", name = "Überleben", tree = 3, src = "survival-hunter-melee-dps",
+            { id = "SV", name = "Überleben", tree = 3, src = "survival-hunter-melee-dps", swing = { ranged = 0.15 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
               w = { rdps = 6, hit = 12, crit = 10, agi = 1, int = 0.6, ap = 0.45, rap = 0.45, dps = 2 } },
             -- Überleben im Nahkampf (eigene BiS-Liste): zwei Einhandwaffen (Sword of Zeal + Distracting
             -- Dagger), Nahkampf-DPS zählt, Fernkampfwaffe nur noch Werte-Träger
-            { id = "SVM", name = "Überleben (Nahkampf)", tree = 3, src = "survival-hunter-melee-dps",
+            { id = "SVM", name = "Überleben (Nahkampf)", tree = 3, src = "survival-hunter-melee-dps", swing = { one = 0.2 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
               w = { dps = 5, hit = 12, crit = 10, agi = 1, ap = 0.5, rap = 0.25, int = 0.5, rdps = 1.5, str = 0.3 } },
         },
@@ -170,15 +170,15 @@ ns.CLASSES = {
         weapons = { BOW, GUN, MACE1, SWORD1, FIST, DAGGER, THROWN, XBOW },
         specs = {
             -- Treffer > Bew. > Waffe > Krit > Tempo; zwei Dolche
-            { id = "ASSA", name = "Meucheln", tree = 1, src = "assassination-rogue-melee-dps",
+            { id = "ASSA", name = "Meucheln", tree = 1, src = "assassination-rogue-melee-dps", swing = { one = 0.2, fastOh = 30 },
               gear = { one = { DAGGER }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
               w = { hit = 14, agi = 1, dps = 5, crit = 10, haste = 6, ap = 0.5, str = 0.5, rdps = 0.3 } },
             -- Treffer > Bew. > Waffenschaden > Krit/Tempo; jede Waffenart, beidhändig
-            { id = "COMBAT", name = "Kampf", tree = 2, src = "combat-rogue-melee-dps",
+            { id = "COMBAT", name = "Kampf", tree = 2, src = "combat-rogue-melee-dps", swing = { one = 0.25, fastOh = 30 },
               gear = { one = { SWORD1, MACE1, FIST, DAGGER }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
               w = { hit = 14, agi = 1, dps = 5, crit = 9, haste = 9, ap = 0.5, str = 0.5, rdps = 0.3 } },
             -- Waffenschaden > Expertise > Treffer > Waffenkunde > Bew.; Krit niedrig
-            { id = "SUB", name = "Täuschung", tree = 3, src = "subtlety-rogue-melee-dps",
+            { id = "SUB", name = "Täuschung", tree = 3, src = "subtlety-rogue-melee-dps", swing = { one = 0.2, fastOh = 30 },
               gear = { one = { DAGGER, SWORD1, MACE1, FIST }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
               w = { dps = 6, exp = 13, hit = 12, wskill = 4, agi = 1, ap = 0.5, crit = 6, haste = 6,
                     str = 0.4, sta = 0.3, rdps = 0.3 } },
@@ -212,7 +212,7 @@ ns.CLASSES = {
               gear = { one = { MACE1, AXE1, FIST, DAGGER }, oh = "shield,hold", two = { STAFF } },
               w = { sp = 1, shit = 13, scrit = 9, int = 0.5, mp5 = 0.45, haste = 5 } },
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke > Int; langsame Zweihandwaffe
-            { id = "ENH", name = "Verstärkung", tree = 2, src = "enhancement-shaman-melee-dps",
+            { id = "ENH", name = "Verstärkung", tree = 2, src = "enhancement-shaman-melee-dps", swing = { two = 0.2 },
               gear = { two = { AXE2, MACE2 } }, caps = { hit = 8 },
               w = { dps = 7, hit = 13, exp = 11, crit = 10, str = 1, int = 0.7, agi = 0.5, sp = 0.3, ap = 0.5 } },
             -- Heilung > Krit > Int > Willenskraft > MP5; Einhand + Schild oder Nebenhand (BiS: Gift of the Elven Magi + Penelope's Rose), Stab
@@ -299,7 +299,44 @@ ns.RANGED_LOCS = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_TH
 -- Item-Stat-Schlüssel (von C_Item.GetItemStats) -> interne Stat-IDs.
 -- Reihenfolge ist wichtig: spezifische Muster vor allgemeinen.
 -- Wertung pro 1 % auf Stufe 60 (wenn ein Client Prozent-Boni als Wertung meldet)
-ns.RATING_PER_PCT = { hit = 10, crit = 14, shit = 8, scrit = 14, dodge = 12, parry = 20, block = 5, haste = 10 }
+-- Expertise ingame geprüft: "Verringert die Chance ... ausweichen oder parieren, um 1.0%" = 10.
+ns.RATING_PER_PCT = { hit = 10, crit = 14, shit = 8, scrit = 14, dodge = 12, parry = 20, block = 5, haste = 10,
+                      exp = 10 }
+
+-- Waffenfertigkeit je Waffenart ("Anlegen: Schwerter +1." = ITEM_MOD_SWORDS_SHORT 1).
+-- Wird als "ws:<Unterklasse>" geführt und zählt nur für Waffenarten, die der Build nutzt;
+-- bei mehreren Arten auf einem Item zählt nur die beste (man führt nur eine davon).
+-- Zweihand vor Einhand, weil "TWO_HANDED_SWORDS" auch "SWORDS" enthält.
+ns.WSKILL_KEYS = {
+    { "TWO_HANDED_SWORDS", SWORD2 }, { "TWO_HANDED_AXES", AXE2 }, { "TWO_HANDED_MACES", MACE2 },
+    { "SWORDS", SWORD1 }, { "AXES", AXE1 }, { "MACES", MACE1 }, { "DAGGERS", DAGGER },
+    { "FIST_WEAPONS", FIST }, { "UNARMED", FIST }, { "POLEARMS", POLE }, { "STAVES", STAFF },
+    { "CROSSBOWS", XBOW }, { "BOWS", BOW }, { "GUNS", GUN },
+}
+function ns.WeaponSkillOf(key)
+    if type(key) ~= "string" or not string.find(key, "^ITEM_MOD_") then return nil end
+    for _, p in ipairs(ns.WSKILL_KEYS) do
+        if string.find(key, "ITEM_MOD_" .. p[1], 1, true) then return "ws:" .. p[2] end
+    end
+    return nil
+end
+-- Gewichte "ws:<Unterklasse>" aus wskill für die Waffenarten des Builds (ohne Build: alle)
+function ns.ExpandWeaponSkill(w, spec)
+    local v = w.wskill
+    if not v or v == 0 then return w end
+    local gear = spec and spec.gear
+    local function has(list, x)
+        for _, y in ipairs(list or {}) do if y == x then return true end end
+        return false
+    end
+    for _, p in ipairs(ns.WSKILL_KEYS) do
+        local sub = p[2]
+        if not gear or has(gear.one, sub) or has(gear.two, sub) or has(gear.ranged, sub) then
+            w["ws:" .. sub] = v
+        end
+    end
+    return w
+end
 
 ns.STAT_PATTERNS = {
     { "SPELL_HEALING", "heal" }, { "HEALING_DONE", "heal" },
@@ -385,9 +422,15 @@ end
 ---------------------------------------------------------------------------
 -- Liste je Stat: { {bis, Gewichts-Schlüssel}, ... }; nach der letzten Stufe zählt nur noch
 -- ein Zehntel des ersten Gewichts. Einfache caps = { hit = 8 } werden zu einer Stufe.
+-- Zauber-Treffer-Cap gegen Schlachtzugbosse laut Charakterfenster (ingame): 17 %. Allgemeiner
+-- Treffer zählt auf Forever auch für Zauber, deshalb gilt der Cap für beide Schlüssel.
+ns.SPELL_HIT_CAP = 17
 function ns.Tiers(spec)
     if not spec then return nil end
     if spec.tiers then return spec.tiers end
+    if not spec.caps and spec.caster and spec.w and (spec.w.shit or 0) > 0 then
+        spec.caps = { hit = ns.SPELL_HIT_CAP, shit = ns.SPELL_HIT_CAP }
+    end
     if not spec.caps then return nil end
     local t = {}
     for k, cap in pairs(spec.caps) do t[k] = { { cap, k } } end
@@ -484,6 +527,113 @@ local function TipLines(itemID, ilvl, suffix, link)
         end
     end
     return ScanTip(function(tip) tip:SetItemKey(itemID, ilvl or 0, suffix or 0) end)
+end
+
+---------------------------------------------------------------------------
+-- Waffentempo: je nach Spec und Hand ist langsam oder schnell besser
+---------------------------------------------------------------------------
+-- "langsam" (spec.swing.one/two/ranged = Fähigkeiten pro Sekunde mit Waffenschaden):
+--   Tödlicher Stoß, Zerschmettern, Finsterer Stoß usw. richten einen Waffenschlag plus Bonus an.
+--   Pro Schlag zählt Waffenschaden + AP/14 * Tempo. Gegenüber einer Waffe mit Bezugstempo bringt
+--   Tempo s pro Fähigkeit zusätzlich (s - Bezug) * (DPS + AP/14).
+-- "schnell" (spec.swing.fastOne/fastOh = Schaden bzw. Bedrohung pro Treffer, in Schadenspunkten):
+--   Gifte, Heldenhafter Stoß auf jedem Schlag, Siegel usw. lösen pro Treffer aus. Mehr Treffer pro
+--   Sekunde bringen: Wert pro Treffer * (1/s - 1/2,4).
+-- Hände: "one" = Haupthand (auch Einhand), "oh" = Nebenhand, "two" = Zweihand, "ranged" = Fernkampf.
+-- Richtwerte, keine Simulation.
+ns.SPEED_REF = { one = 2.4, dagger = 1.7, two = 3.3, ranged = 2.8 } -- wie die Normalisierung ab TBC
+ns.swingAP = { melee = 1000, ranged = 1000 } -- wird mit den echten Werten des Charakters überschrieben
+
+local function speedHand(equipLoc)
+    if equipLoc == "INVTYPE_2HWEAPON" then return "two" end
+    if equipLoc == "INVTYPE_WEAPON" or equipLoc == "INVTYPE_WEAPONMAINHAND" then return "one" end
+    if equipLoc == "INVTYPE_WEAPONOFFHAND" then return "oh" end
+    if ns.RANGED_LOCS[equipLoc] then return "ranged" end
+    return nil
+end
+
+-- Tempo aus dem Tooltip ("Tempo 1.80", steht rechts neben dem Waffentyp)
+function ns.WeaponSpeed(link)
+    if not link then return nil end
+    local lines = {}
+    local TI = C_TooltipInfo
+    if TI and TI.GetHyperlink then
+        local ok, data = pcall(TI.GetHyperlink, link)
+        if ok and type(data) == "table" and type(data.lines) == "table" then
+            for _, l in ipairs(data.lines) do
+                if type(l) == "table" then
+                    if l.leftText then lines[#lines + 1] = l.leftText end
+                    if l.rightText then lines[#lines + 1] = l.rightText end
+                end
+            end
+        end
+    end
+    if #lines == 0 then lines = ScanTip(function(tip) tip:SetHyperlink(link) end) end
+    local words = { "Tempo", "Speed" }
+    if type(SPEED) == "string" and SPEED ~= "" then table.insert(words, 1, SPEED) end
+    for _, t in ipairs(lines) do
+        if type(t) == "string" then
+            t = string.gsub(string.gsub(t, "|c%x%x%x%x%x%x%x%x", ""), "|r", "")
+            for _, wd in ipairs(words) do
+                local v = string.match(t, "^%s*" .. wd .. "%s+([%d%.,]+)%s*$")
+                v = v and tonumber((string.gsub(v, ",", ".")))
+                if v and v >= 1 and v <= 5 then return v end
+            end
+        end
+    end
+    return nil
+end
+
+-- Ergänzt stats um speed und speedRef (nur Waffen mit DPS, deren Tempo zählen kann)
+function ns.AddWeaponSpeed(stats, link)
+    if not stats or not stats.dps or not link or not C_Item or not C_Item.GetItemInfoInstant then return stats end
+    local ok, _, _, _, equipLoc, _, _, subclassID = pcall(C_Item.GetItemInfoInstant, link)
+    local hand = ok and speedHand(equipLoc)
+    if not hand then return stats end
+    local speed = ns.WeaponSpeed(link)
+    if not speed then return stats end
+    stats.speed = speed
+    if hand == "oh" then hand = "one" end
+    stats.speedRef = (hand == "one" and subclassID == DAGGER) and ns.SPEED_REF.dagger or ns.SPEED_REF[hand]
+    return stats
+end
+
+-- Zuschlag (oder Abzug) für das Tempo. hand: "oh" für die Nebenhand, sonst aus equipLoc.
+-- w.swing_<hand> = Rate * DPS-Gewicht (langsam besser), w.fast_<hand> = Wert pro Treffer * DPS-Gewicht.
+function ns.SwingBonus(stats, w, equipLoc, hand)
+    if not stats or not stats.speed or not stats.speedRef or not stats.dps then return 0 end
+    hand = hand or speedHand(equipLoc)
+    if not hand then return 0 end
+    local bonus = 0
+    local slow = w["swing_" .. hand]
+    if slow and slow ~= 0 then
+        local ap = hand == "ranged" and ns.swingAP.ranged or ns.swingAP.melee
+        bonus = bonus + slow * (stats.speed - stats.speedRef) * (stats.dps + (ap or 0) / 14)
+    end
+    local fast = w["fast_" .. hand]
+    if fast and fast ~= 0 then
+        bonus = bonus + fast * (1 / stats.speed - 1 / ns.SPEED_REF.one)
+    end
+    return bonus
+end
+
+-- Hat das Tempo bei diesen Gewichten für Einhandwaffen überhaupt Einfluss?
+function ns.HandSpeedMatters(w)
+    return (w.swing_one or 0) ~= 0 or (w.fast_one or 0) ~= 0 or (w.fast_oh or 0) ~= 0
+end
+
+-- Letzter Schritt beim Bauen der Gewichte: Waffenfertigkeit je Waffenart, Tempo je Hand
+function ns.FinishWeights(w, spec)
+    ns.ExpandWeaponSkill(w, spec)
+    local sw = spec and spec.swing
+    if sw then
+        if sw.one then w.swing_one = sw.one * (w.dps or 0) end
+        if sw.two then w.swing_two = sw.two * (w.dps or 0) end
+        if sw.ranged then w.swing_ranged = sw.ranged * (w.rdps or 0) end
+        if sw.fastOne then w.fast_one = sw.fastOne * (w.dps or 0) end
+        if sw.fastOh then w.fast_oh = sw.fastOh * (w.dps or 0) end
+    end
+    return w
 end
 
 -- Rohwerte wie bei GetItemStats ({ ITEM_MOD_STRENGTH_SHORT = 8, ... }) oder nil

@@ -73,9 +73,32 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 
 - **Prozent-Boni als Wertung:** Auf Stufe 60 meldet der Client Prozent-Boni als Wertung.
   `ns.RATING_PER_PCT` rechnet sie um:
-  `{hit=10, crit=14, shit=8, scrit=14, dodge=12, parry=20, block=5, haste=10}`.
-  Beispiel: „+1 % Krit“ kommt als 14 an und wird auf 1 % zurückgerechnet. **Waffenkunde wird
-  nicht umgerechnet**, weil die Einheit unbekannt ist.
+  `{hit=10, crit=14, shit=8, scrit=14, dodge=12, parry=20, block=5, haste=10, exp=10}`.
+  Beispiel: „+1 % Krit“ kommt als 14 an und wird auf 1 % zurückgerechnet. Expertise
+  („Verringert die Chance, dass Gegner … ausweichen oder parieren, um 1,0 %“) kommt als
+  `ITEM_MOD_EXPERTISE_RATING_SHORT 10` an (ingame geprüft).
+- **Waffenfertigkeit:** „Schwerter +1.“ kommt als `ITEM_MOD_SWORDS_SHORT 1` an (ebenso `AXES`,
+  `DAGGERS` …). `ns.WeaponSkillOf` macht daraus `ws:<Unterklasse>`, `ns.ExpandWeaponSkill` setzt
+  das Gewicht `wskill` nur für Waffenarten des Builds, und `Score` zählt pro Item nur die beste
+  Waffenart. `ITEM_MOD_PHYSICAL_DAMAGE_DONE_SHORT` („+1 Waffenschaden“) wird noch nicht gewertet.
+- **Waffentempo:** `ns.AddWeaponSpeed` liest „Tempo 3,80“ aus dem Tooltip (rechte Spalte,
+  `C_TooltipInfo.GetHyperlink`) und legt `stats.speed` und `stats.speedRef` ab. Die Bezugswerte
+  `ns.SPEED_REF` sind 2,4 (Einhand), 1,7 (Dolch), 3,3 (Zweihand) und 2,8 (Fernkampf).
+  `ns.SwingBonus` kennt zwei Arten, beide pro Spec in `spec.swing`:
+  - **langsam** (`one`, `two`, `ranged` = Fähigkeiten pro Sekunde mit Waffenschaden):
+    `Rate × DPS-Gewicht × (Tempo − Bezug) × (DPS + AP/14)`.
+  - **schnell** (`fastOne`, `fastOh` = Wert pro Treffer in Schadenspunkten, z. B. Gifte,
+    Heldenhafter Stoß, Siegel): `Wert × DPS-Gewicht × (1/Tempo − 1/2,4)`. Schutz-Krieger 60,
+    Schutz-Paladin 50, Schurken-Nebenhand 30.
+
+  Die AP kommt aus `UnitAttackPower` und wird sonst als Stufe × 18 geschätzt (`ns.swingAP`).
+  `Score` hat einen 5. Parameter `hand` (`"oh"` = Nebenhand); getragene Items in Slot 17 werden
+  als Nebenhand gewertet. Bei Beidhändigkeit wird eine Einhandwaffe als Haupt- und als
+  Nebenhand geprüft (`ns.HandSpeedMatters`), `EquippedScore` gibt als 6. Wert `"oh"` zurück, wenn
+  die Nebenhand den größeren Gewinn bringt. Ob Forever Fähigkeiten normalisiert wie ab TBC, ist
+  nicht geprüft; falls ja, müssten die Raten für „langsam“ deutlich runter.
+- **Treffer-Caps** laut Charakterfenster (ingame): gegen Schlachtzugbosse 8 % Nahkampf, 17 %
+  Zauber. Allgemeiner Treffer erhöht Nahkampf- und Zaubertreffer gleichermaßen.
 - **Zufallswerte:** Browse-ItemKeys haben `itemSuffix` wie 14303. Ohne echten Link liefert der
   Client dafür keine Werte. Deshalb probiert `ItemStats` der Reihe nach:
   1. den gelernten echten Link (`Market.RememberLink`, gelernt beim Komplett-Scan oder im
@@ -91,7 +114,11 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   (`GetHitModifier`, `UnitDefense`):
   - Treffer 8 %, Verteidigung 440 bei Schutz-Paladin.
   - Die Stufen stehen in `ns.Tiers` und `ns.TierValue`.
-  - Der Zauber-Treffer-Cap wird nicht gelesen, weil die API unzuverlässig ist.
+  - Caster-Specs mit Zaubertreffer-Gewicht bekommen in `ns.Tiers` automatisch den Cap
+    `ns.SPELL_HIT_CAP` (17 %) für `hit` und `shit`. Der aktuelle Wert kommt aus
+    `GetSpellHitModifier`, aber nur wenn er plausibel ist (0 bis 40) und nicht unter
+    `GetHitModifier` liegt; sonst gilt der Nahkampf-Treffer. Ingame noch nicht geprüft, ob
+    `GetSpellHitModifier` auf Forever brauchbare Werte liefert.
 
 ## Wichtige Bausteine
 
@@ -160,7 +187,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..44`.
+  Run-Skripten erweitern; dort steht jeweils `4..47`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt
@@ -204,7 +231,8 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
 - Ob WowUp private Repos lesen kann, ist unklar. Das Repo sollte vorerst öffentlich bleiben.
   Als Plan B gibt es die Idee eines PowerShell-Update-Skripts mit Token; es ist noch nicht
   gebaut.
-- Waffenkunde wird nicht umgerechnet, der Zauber-Treffer-Cap wird nicht gelesen.
+- Ingame noch zu prüfen: Waffentempo (Tooltip-Zeile, Werte der Raten, Normalisierung auf
+  Forever), Haupt-/Nebenhand-Zuordnung bei Schurken und `GetSpellHitModifier` für Caster.
 
 ## Verlauf
 
