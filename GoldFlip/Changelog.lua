@@ -3,6 +3,13 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.29.2", items = {
+        "Effekte wie \"Anlegen: Chance, ...\", \"Chance bei Treffer\" oder \"Benutzen\" stecken nicht in der Wertung. "
+            .. "Hat dein getragenes Item so einen Effekt, ist das Upgrade jetzt mit \"?\" markiert, wird kein "
+            .. "Top-Deal und der Tooltip nennt den Effekt.",
+        "Schutz-Paladin: Die schnelle Haupthand zählt deutlich weniger (Wert 15 statt 50), damit das Tempo "
+            .. "nicht allein entscheidet.",
+    } },
     { version = "1.29.1", items = {
         "Waffentempo zählt bei Upgrades: Waffen-Krieger, Vergeltung, Verstärkung und Jäger bevorzugen langsame "
             .. "Waffen, Schutz-Krieger und Schutz-Paladin eine schnelle Haupthand, Schurken eine schnelle Nebenhand "

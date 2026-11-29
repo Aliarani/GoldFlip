@@ -1132,6 +1132,7 @@ local function EvaluateUpgrade(e, ctx)
         weapon = classID == ((Enum.ItemClass and Enum.ItemClass.Weapon) or 2) or equipLoc == "INVTYPE_SHIELD"
             or equipLoc == "INVTYPE_HOLDABLE",
     }
+    deal.effectNew = ns.ItemEffect((select(2, GetInfo(e.itemID))))
     if ctx.own then
         Market.eqMissing = false
         local eqScore, slotLabel, alts, occupied, repl, hand = EquippedScore(equipLoc, ctx.w, ctx, e.itemID,
@@ -1144,6 +1145,9 @@ local function EvaluateUpgrade(e, ctx)
         end
         if score <= 0 then return true end
         for _, r in ipairs(repl or {}) do
+            -- Proc/Benutzen-Effekt des getragenen Items steckt nicht in der Wertung: unsicher, kein Top-Deal
+            local fx = r[1] and ns.ItemEffect(r[1])
+            if fx then deal.effectLost, deal.unsure = fx, true end
             local c = r[1] and statsCache[r[1]]
             if c and c.enchant then
                 deal.lostEnchant = deal.lostEnchant or {}
@@ -2622,6 +2626,13 @@ local function ShowRowTooltip(row)
                 GameTooltip:AddLine("Verzauberung geht verloren: " .. le.text .. (le.counted and " (eingerechnet)"
                     or " (nicht eingerechnet)"), 1, 0.69, 0.25, true)
             end
+        end
+        if d.effectLost then
+            GameTooltip:AddLine("Getragen, nicht bewertet: " .. d.effectLost .. " Prüf selbst, ob dir der Effekt "
+                .. "mehr bringt.", 1, 0.69, 0.25, true)
+        end
+        if d.effectNew then
+            GameTooltip:AddLine("Nicht bewertet: " .. d.effectNew, 0.7, 0.7, 0.7, true)
         end
         if d.top then
             GameTooltip:AddLine(string.format("TOP-DEAL: das stärkste Schnäppchen für diesen Platz (nur %.2fx Händlerpreis).",

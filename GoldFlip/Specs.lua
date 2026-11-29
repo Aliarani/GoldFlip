@@ -111,7 +111,7 @@ ns.CLASSES = {
             -- Eigene Gewichte je Spielweise nach den drei Prioritätslisten des Forever-Guides
             -- (Defensiv / Ausgewogen / Offensiv), mit Stufen: Treffer bis 8 % (Nahkampf), dann
             -- bis 17 % (Zauber); Expertise bis 6,5 %, dann bis 14 %; Verteidigung bis 440, danach weniger.
-            { id = "PROT", name = "Schutz", tree = 2, tank = true, src = "protection-paladin-tank", swing = { fastOne = 50 },
+            { id = "PROT", name = "Schutz", tree = 2, tank = true, src = "protection-paladin-tank", swing = { fastOne = 15 },
               gear = { one = { MACE1, SWORD1, AXE1 }, oh = "shield" },
               tiers = { hit = { { 8, "hit" }, { 17, "hit2" } }, exp = { { 6.5, "exp" }, { 14, "exp2" } },
                         def = { { 440, "def" }, { math.huge, "def2" } } },
@@ -582,6 +582,50 @@ function ns.WeaponSpeed(link)
         end
     end
     return nil
+end
+
+-- Effekt, der nicht in den Werten steckt (Proc oder Benutzen), aus dem Tooltip; nil = keiner.
+-- Zählt: "Benutzen: ...", "Chance bei Treffer: ..." und "Anlegen: Chance, ..." (Proc).
+-- Nicht: "Anlegen: Verringert die Chance, ..." oder "Erhöht Eure Chance ..." (das sind Werte).
+local effectCache = {}
+function ns.ItemEffect(link)
+    if not link then return nil end
+    local c = effectCache[link]
+    if c ~= nil then return c or nil end
+    local lines, got = {}, false
+    local TI = C_TooltipInfo
+    if TI and TI.GetHyperlink then
+        local ok, data = pcall(TI.GetHyperlink, link)
+        if ok and type(data) == "table" and type(data.lines) == "table" and #data.lines > 0 then
+            got = true
+            for _, l in ipairs(data.lines) do
+                if type(l) == "table" and l.leftText then lines[#lines + 1] = l.leftText end
+            end
+        end
+    end
+    if not got then
+        lines = ScanTip(function(tip) tip:SetHyperlink(link) end)
+        got = #lines > 0
+    end
+    local function word(g, fallback) return (type(g) == "string" and g ~= "") and g or fallback end
+    local use = word(ITEM_SPELL_TRIGGER_ONUSE, "Benutzen:")
+    local proc = word(ITEM_SPELL_TRIGGER_ONPROC, "Chance bei Treffer:")
+    local equip = word(ITEM_SPELL_TRIGGER_ONEQUIP, "Anlegen:")
+    local found
+    for _, t in ipairs(lines) do
+        if type(t) == "string" then
+            t = string.gsub(string.gsub(t, "|c%x%x%x%x%x%x%x%x", ""), "|r", "")
+            local function starts(p) return string.sub(t, 1, string.len(p)) == p end
+            if starts(use) or starts(proc) then found = t; break end
+            if starts(equip) then
+                local rest = string.gsub(string.sub(t, string.len(equip) + 1), "^%s+", "")
+                if string.find(rest, "^Chance") then found = t; break end
+            end
+        end
+    end
+    -- leerer Tooltip (Itemdaten fehlen): nicht merken, später nochmal versuchen
+    if got then effectCache[link] = found or false end
+    return found
 end
 
 -- Ergänzt stats um speed und speedRef (nur Waffen mit DPS, deren Tempo zählen kann)

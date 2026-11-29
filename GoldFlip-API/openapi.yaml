@@ -644,7 +644,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.29.1"] }
+        addonVersion: { type: string, examples: ["1.29.2"] }
         current: { type: boolean }
 
     SectionMeta:
@@ -768,7 +768,9 @@ components:
         ratio: { type: number, description: "Upgrades: Preis / Händlerpreis" }
         top: { type: boolean, description: "Upgrades: Top-Deal" }
         approx: { type: boolean, description: "Upgrades: Zufallswerte nur geschätzt" }
-        unsure: { type: boolean }
+        unsure: { type: boolean, description: "Upgrades: getragenes Item hat einen Effekt, der nicht in der Wertung steckt" }
+        effectLost: { type: string, description: "Upgrades: Effekt-Zeile des getragenen Items (Proc/Benutzen), nicht bewertet" }
+        effectNew: { type: string, description: "Upgrades: Effekt-Zeile dieses Items (Proc/Benutzen), nicht bewertet" }
         slotLabel: { type: string }
         equipLoc: { type: string }
         statParts:

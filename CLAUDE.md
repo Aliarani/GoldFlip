@@ -89,7 +89,13 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     `Rate × DPS-Gewicht × (Tempo − Bezug) × (DPS + AP/14)`.
   - **schnell** (`fastOne`, `fastOh` = Wert pro Treffer in Schadenspunkten, z. B. Gifte,
     Heldenhafter Stoß, Siegel): `Wert × DPS-Gewicht × (1/Tempo − 1/2,4)`. Schutz-Krieger 60,
-    Schutz-Paladin 50, Schurken-Nebenhand 30.
+    Schutz-Paladin 15 (in 1.29.2 von 50 gesenkt, weil das Tempo sonst allein entschied; beim
+    Siegel der Rechtschaffenheit gleicht sich das Tempo teils aus), Schurken-Nebenhand 30.
+- **Effekte:** `ns.ItemEffect(link)` findet im Tooltip Zeilen mit „Benutzen:“, „Chance bei
+  Treffer:“ oder „Anlegen: Chance, …“ (nicht „Anlegen: Verringert die Chance …“, das ist ein Wert).
+  Hat ein ersetztes getragenes Item so einen Effekt, setzt `EvaluateUpgrade` `deal.effectLost`
+  und `deal.unsure` (Zeile mit „?“, kein Top-Deal). `deal.effectNew` ist der Effekt des
+  angebotenen Items; beides wird nicht gewertet, nur im Tooltip genannt.
 
   Die AP kommt aus `UnitAttackPower` und wird sonst als Stufe × 18 geschätzt (`ns.swingAP`).
   `Score` hat einen 5. Parameter `hand` (`"oh"` = Nebenhand); getragene Items in Slot 17 werden
@@ -187,7 +193,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..47`.
+  Run-Skripten erweitern; dort steht jeweils `4..48`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt
