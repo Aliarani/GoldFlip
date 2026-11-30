@@ -3,6 +3,14 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.30.3", items = {
+        "Upgrades: Procs mit dem Text \"Trefferchance: ... 75 Punkt(e) Schaden\" (z. B. Hanzo-Schwert) werden jetzt "
+            .. "erkannt und eingerechnet.",
+        "Handwerk: Ein im Chat verlinkter Beruf (ebenso Gilden- oder NPC-Berufsfenster) wird nicht mehr als "
+            .. "eigener übernommen.",
+        "Rezepte, die so früher übernommen wurden, werden beim Einloggen von Charakteren entfernt, die den "
+            .. "Beruf gar nicht haben.",
+    } },
     { version = "1.30.2", items = {
         "Finanzen: Beim Umschalten vom Rhythmus auf die Übersicht blieben Scan-Abdeckung bzw. Diagramme "
             .. "dahinter sichtbar. Behoben.",

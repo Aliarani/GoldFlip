@@ -7095,6 +7095,18 @@ events:SetScript("OnEvent", function(_, event, arg1)
         -- Talente sind kurz nach dem Login verfügbar
         C_Timer.After(3, function() if AutoUpdateSpec() then EvaluateAll() end end)
         C_Timer.After(5, CheckEquippedStock)
+        -- Rezepte aus Berufen, die dieser Charakter nicht hat (z. B. aus einem im Chat verlinkten
+        -- Beruf übernommen), wieder lösen
+        C_Timer.After(6, function()
+            if not db then return end
+            local who = (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+            local n = ns.L.PruneForeignRecipes(db, who, ns.L.PlayerProfessions())
+            if n > 0 then
+                Print(string.format("%d Rezepte aus Berufen entfernt, die dieser Charakter nicht hat (z. B. aus "
+                    .. "einem im Chat verlinkten Beruf).", n))
+                if ui and ui:IsShown() then RefreshUI() end
+            end
+        end)
         -- Klasse/Spec sind erst jetzt sicher bekannt; beim ersten Start übernehmen
         if db and not db.upgrade.initialized then
             SetToPlayer()

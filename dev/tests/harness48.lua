@@ -62,6 +62,11 @@ assert(ns.ItemEffect("x:1"), "Benutzen-Effekt")
 assert(ns.ItemEffect("x:2"), "Chance bei Treffer")
 assert(ns.ItemEffect("x:3") == nil, "Krit-Zeile ist kein Effekt")
 assert(ns.ItemEffect("x:leer") == nil, "leerer Tooltip: kein Effekt")
+-- Hanzo-Schwert: deutscher Proc-Text "Trefferchance:" mit "Punkt(e) Schaden"
+tipLines["x:4"] = { "Hanzo-Schwert", "Trefferchance: Verwundet das Ziel und fügt ihm 75 Punkt(e) Schaden zu." }
+assert(ns.ItemEffect("x:4"), "Trefferchance erkannt")
+assert(math.abs(ns.EffectProcDps(ns.ItemEffect("x:4")) - 75 * 1.5 / 60) < 1e-9, "75 Punkt(e) Schaden bewertet")
+assert(math.abs(ns.EffectProcDps("Chance bei Treffer: Verursacht 100 Feuerschaden.") - 2.5) < 1e-9)
 
 -- Tempo-Wert Schutz-Paladin gesenkt
 assert(ns.CLASSES.PALADIN.specs[2].swing.fastOne == 15, "Schutz-Paladin: Tempo-Wert 15")

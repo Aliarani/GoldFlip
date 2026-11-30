@@ -209,6 +209,10 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
   - Ein Wert erscheint erst ab 2 Fenstern.
+- **Rezepte:** `L.CaptureRecipes` übernimmt nichts aus fremden Berufsfenstern (`L.IsForeignTradeSkill`:
+  im Chat verlinkt, Gilde, NPC). Beim Login löst `L.PruneForeignRecipes` den Charakter von Rezepten aus
+  Berufen, die er laut `L.PlayerProfessions` (Fertigkeiten-Liste) nicht hat; ist eine Gruppe zugeklappt,
+  gilt die Liste als unsicher und nichts wird gelöscht. `Verhüttung` zählt als Bergbau.
 - **Kassenbuch:** Art `USE` für selbst genutzte Käufe. `L.CheckEquipped` nimmt angezogene
   AH-Käufe aus dem Verkaufen-Bestand.
 
@@ -232,7 +236,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..52`.
+  Run-Skripten erweitern; dort steht jeweils `4..53`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

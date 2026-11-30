@@ -609,14 +609,15 @@ function ns.ItemEffect(link)
     end
     local function word(g, fallback) return (type(g) == "string" and g ~= "") and g or fallback end
     local use = word(ITEM_SPELL_TRIGGER_ONUSE, "Benutzen:")
-    local proc = word(ITEM_SPELL_TRIGGER_ONPROC, "Chance bei Treffer:")
+    local proc = word(ITEM_SPELL_TRIGGER_ONPROC, "Trefferchance:")
+    local proc2 = "Chance bei Treffer:" -- ältere Schreibweise
     local equip = word(ITEM_SPELL_TRIGGER_ONEQUIP, "Anlegen:")
     local found
     for _, t in ipairs(lines) do
         if type(t) == "string" then
             t = string.gsub(string.gsub(t, "|c%x%x%x%x%x%x%x%x", ""), "|r", "")
             local function starts(p) return string.sub(t, 1, string.len(p)) == p end
-            if starts(use) or starts(proc) then found = t; break end
+            if starts(use) or starts(proc) or starts(proc2) then found = t; break end
             if starts(equip) then
                 local rest = string.gsub(string.sub(t, string.len(equip) + 1), "^%s+", "")
                 if string.find(rest, "^Chance") then found = t; break end
@@ -645,7 +646,8 @@ function ns.EffectProcDps(text)
     if a then
         avg = (tonumber(a) + tonumber(b)) / 2
     else
-        local n = string.match(text, "(%d+)%s+%S*[Ss]chaden") or string.match(text, "(%d+)%s+%S*damage")
+        -- "75 Schaden", "75 Feuerschaden", "75 Punkt(e) Schaden" (Text dazwischen ohne Ziffern)
+        local n = string.match(text, "(%d+)[^%d]-[Ss]chaden") or string.match(text, "(%d+)[^%d]-damage")
         avg = tonumber(n)
     end
     if not avg or avg <= 0 then return nil end

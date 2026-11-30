@@ -1595,8 +1595,81 @@ local function Difficulty(info)
     return nil
 end
 
+-- Ist das offene Berufsfenster fremd (im Chat verlinkt, Gilde, NPC)? Dann gehört es nicht dir.
+function L.IsForeignTradeSkill()
+    local function yes(f)
+        if type(f) ~= "function" then return false end
+        local ok, r = pcall(f)
+        return ok and r and true or false
+    end
+    local TS = C_TradeSkillUI
+    if TS and (yes(TS.IsTradeSkillLinked) or yes(TS.IsTradeSkillGuild) or yes(TS.IsTradeSkillGuildMember)
+        or yes(TS.IsNPCCrafting)) then
+        return true
+    end
+    return yes(IsTradeSkillLinked) -- ältere Clients
+end
+
+-- Berufe des Charakters laut Fertigkeiten-Liste (Name -> true); nil, wenn nicht sicher lesbar
+-- (z. B. eine zugeklappte Gruppe: dann fehlen Einträge, und es würde fälschlich aufgeräumt)
+function L.PlayerProfessions()
+    if GetNumSkillLines and GetSkillLineInfo then
+        local ok, n = pcall(GetNumSkillLines)
+        if not ok or type(n) ~= "number" or n == 0 then return nil end
+        local out = {}
+        for i = 1, n do
+            local okI, name, isHeader, isExpanded = pcall(GetSkillLineInfo, i)
+            if not okI then return nil end
+            if isHeader then
+                if not isExpanded then return nil end
+            elseif type(name) == "string" and name ~= "" then
+                out[name] = true
+            end
+        end
+        return out
+    end
+    if GetProfessions and GetProfessionInfo then
+        local res = { pcall(GetProfessions) }
+        if not res[1] then return nil end
+        local out = {}
+        for i = 2, 6 do
+            if res[i] then
+                local okI, name = pcall(GetProfessionInfo, res[i])
+                if okI and type(name) == "string" then out[name] = true end
+            end
+        end
+        return out
+    end
+    return nil
+end
+
+-- Berufsfenster, deren Name nicht dem Fertigkeitsnamen entspricht
+local PROF_ALIAS = { ["Verhüttung"] = "Bergbau", ["Smelting"] = "Mining" }
+
+-- Rezepte aus Berufen, die who gar nicht hat (z. B. früher aus einem verlinkten Beruf
+-- übernommen), von who lösen; Rezepte ohne Charakter werden entfernt. Gibt die Anzahl zurück.
+function L.PruneForeignRecipes(db, who, profs)
+    if type(db.recipes) ~= "table" or not who or type(profs) ~= "table" then return 0 end
+    local n = 0
+    for id, r in pairs(db.recipes) do
+        local p = type(r) == "table" and r.prof
+        if type(p) == "string" and not profs[p] and not (PROF_ALIAS[p] and profs[PROF_ALIAS[p]]) then
+            local chars = type(r.chars) == "table" and r.chars or {}
+            local unl = type(r.unlearned) == "table" and r.unlearned or {}
+            if chars[who] or unl[who] then
+                chars[who], unl[who] = nil, nil
+                if type(r.diff) == "table" then r.diff[who] = nil end
+                n = n + 1
+                if not next(chars) and not next(unl) then db.recipes[id] = nil end
+            end
+        end
+    end
+    return n
+end
+
 function L.CaptureRecipes(db, who)
     if type(db.recipes) ~= "table" then db.recipes = {} end
+    if L.IsForeignTradeSkill() then return 0 end
     local TS = C_TradeSkillUI
     local n = 0
     if TS and TS.GetAllRecipeIDs and TS.GetRecipeSchematic then
