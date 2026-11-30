@@ -247,7 +247,8 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   `L.RecordDaily`, `L.RecordSeasonShared` (vergangene Tage in `s.ext`, ausgewertet von `L.FinalizeShared`
   nach 2 Min. Ruhe und beim Speichern), `L.RecordCoverageShared` → `db.coverageShared` (in der Ablage
   `r.shared`, violetter Punkt). `db.guildImported` merkt übernommene Scans. Einstellungen `guildShare`,
-  `guildAuto`, `guildNotify`. Downloads ohne Antwort verfallen nach 10 Min. Ingame noch nicht geprüft:
+  `guildAuto`, `guildNotify`. Downloads ohne Antwort verfallen nach 10 Min. Fußzeile rechts oben: letzter Austausch
+  (`db.guildLast`, `Market.RefreshGuildInfo`, Klick öffnet das Gildenfenster). Ingame noch nicht geprüft:
   Drossel auf Forever, Empfang über den Gildenkanal.
 - **Rezepte:** `L.CaptureRecipes` übernimmt nichts aus fremden Berufsfenstern (`L.IsForeignTradeSkill`:
   im Chat verlinkt, Gilde, NPC). Beim Login löst `L.PruneForeignRecipes` den Charakter von Rezepten aus

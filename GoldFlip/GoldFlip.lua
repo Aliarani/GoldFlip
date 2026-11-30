@@ -3615,6 +3615,18 @@ local function CreateUI()
     f.hint:SetPoint("LEFT", f.status2, "RIGHT", 16, 0)
     f.hint:SetJustifyH("RIGHT")
     f.hint:SetWordWrap(false)
+    -- Zeile 1 rechts: letzter Austausch mit der Gilde; Klick öffnet "Scans aus der Gilde"
+    local gi = CreateFrame("Button", nil, foot)
+    gi:SetPoint("TOPRIGHT", -PAD, -5)
+    gi:SetSize(300, 16)
+    gi.text = T.Text(gi, 11, C.muted)
+    gi.text:SetPoint("RIGHT", 0, 0)
+    gi.text:SetJustifyH("RIGHT")
+    gi:SetScript("OnClick", function() if Market.ShowGuildWindow then Market.ShowGuildWindow() end end)
+    gi:SetScript("OnEnter", function(self) if Market.GuildInfoTooltip then Market.GuildInfoTooltip(self) end end)
+    gi:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    gi:Hide()
+    f.guildInfo = gi
     f.foot = foot
     return f
 end
@@ -7696,6 +7708,7 @@ function Market.GuildImport(entry, data)
     ns.L.RecordCoverageShared(db, t)
     if type(db.guildImported) ~= "table" then db.guildImported = {} end
     db.guildImported[entry.from .. ":" .. entry.id] = time()
+    Market.GuildRemember("in", entry.from, t, n)
     wipe(Market.seasonCache)
     -- Tage aus der Vergangenheit erst nach einer ruhigen Minute auswerten: so passen Scans mehrerer
     -- Gildenmitglieder vom selben Tag zusammen
@@ -7709,6 +7722,49 @@ function Market.GuildImport(entry, data)
     RefreshUI()
     if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
     return n
+end
+
+-- Hinweis in der Fußzeile: letzter Austausch (erhalten oder gesendet), bleibt über /reload erhalten
+local function stamp(t)
+    return (date("%d.%m.", t) == date("%d.%m.") and "" or date("%d.%m. ", t)) .. date("%H:%M", t)
+end
+function Market.RefreshGuildInfo()
+    local gi = ui and rawget(ui, "guildInfo")
+    if not gi then return end
+    local g = db and db.guildLast
+    if type(g) ~= "table" or db.settings.guildShare == false or not (g.inAt or g.outAt) then gi:Hide() return end
+    local txt
+    if (g.inAt or 0) >= (g.outAt or 0) then
+        txt = string.format("%s von %s erhalten", stamp(g.inAt), g.inFrom or "?")
+    else
+        txt = string.format("%s an %s gesendet", stamp(g.outAt), g.outTo or "?")
+    end
+    gi.text:SetText("|cffbf73ffGilde:|r " .. txt)
+    gi:Show()
+end
+function Market.GuildInfoTooltip(owner)
+    local g = db and db.guildLast or {}
+    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+    GameTooltip:AddLine("Austausch mit der Gilde", 0.75, 0.45, 1)
+    if g.inAt then
+        GameTooltip:AddDoubleLine("Zuletzt erhalten:", string.format("%s von %s", stamp(g.inAt), g.inFrom or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("", string.format("Scan von %s, %d Items", stamp(g.inScan or g.inAt), g.inN or 0), 0.8, 0.8, 0.8, 0.7, 0.7, 0.7)
+    end
+    if g.outAt then
+        GameTooltip:AddDoubleLine("Zuletzt gesendet:", string.format("%s an %s", stamp(g.outAt), g.outTo or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("", string.format("dein Scan von %s, %d Items", stamp(g.outScan or g.outAt), g.outN or 0), 0.8, 0.8, 0.8, 0.7, 0.7, 0.7)
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Stunden mit Gildendaten markiert ein violetter Punkt in der Scan-Abdeckung.", 0.6, 0.6, 0.6, true)
+    GameTooltip:AddLine("Klick: Scans aus der Gilde", 0.5, 0.8, 1)
+    GameTooltip:Show()
+end
+function Market.GuildRemember(field, who, scanT, n)
+    if type(db.guildLast) ~= "table" then db.guildLast = {} end
+    local g = db.guildLast
+    if field == "in" then g.inFrom, g.inAt, g.inScan, g.inN = who, time(), scanT, n
+    else g.outTo, g.outAt, g.outScan, g.outN = who, time(), scanT, n end
+    Market.RefreshGuildInfo()
 end
 
 -- Downloads ohne Antwort (Absender offline, Scan inzwischen ersetzt) nach 10 Minuten aufgeben
@@ -7775,6 +7831,7 @@ local function OnMessage(text, channel, sender)
         if target ~= me() or not enabled() then return end
         for _, e in ipairs(db.scanArchive or {}) do
             if e.id == tonumber(id) then
+                Market.GuildRemember("out", from, e.t, e.n)
                 local total = math.ceil(#e.data / CHUNK)
                 for i = 1, total do
                     Send("WHISPER", sender, string.format("D|%d|%d|%d|%s", e.id, i, total,
@@ -7808,6 +7865,7 @@ gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
     if event == "PLAYER_LOGIN" then
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
         C_Timer.After(20, function() if enabled() then Market.GuildAsk() end end)
+        C_Timer.After(1, function() Market.RefreshGuildInfo() end)
         return
     end
     if prefix == PREFIX and type(text) == "string" then

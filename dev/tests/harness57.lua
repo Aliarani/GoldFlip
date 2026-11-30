@@ -102,6 +102,12 @@ assert(not d.guildImported or not d.guildImported["Bob:" .. bobT], "erst nach de
 msg(string.format("D|%d|1|2|%s", bobT, bobData:sub(1, half)), "WHISPER", "Bob-Everlook")
 assert(d.guildImported["Bob:" .. bobT], "übernommen")
 assert(said("Scan von Bob übernommen"), "Meldung")
+-- Fußzeile: letzter Austausch
+local gi = rawget(GoldFlipFrame, "guildInfo")
+assert(gi and gi.shown and gi.text.text:find("von Bob erhalten"), "Hinweis in der Fußzeile: " .. tostring(gi and gi.text.text))
+assert(d.guildLast.outTo == "Bob" and d.guildLast.outN, "gesendet gemerkt")
+gi.scripts.OnEnter(gi)
+gi.scripts.OnClick(gi)
 local h = d.history["500:0:0:0"]
 assert(h[#h] == 1200, "neuer als der eigene Verlauf: auch in den Preisverlauf")
 assert(d.history["502:0:0:0"] == nil or d.history["502:0:0:0"][1] == 999999, "neues Item ohne Median wird übernommen")
@@ -151,6 +157,8 @@ local tg
 for _, f in ipairs(allFrames) do if rawget(f, "label") and type(f.label) == "table" and f.label.text == "Scans mit der Gilde teilen" then tg = f end end
 d.settings.guildShare = false
 assert(M.GuildAsk() == false, "aus: keine Fragen an die Gilde")
+M.RefreshGuildInfo()
+assert(not rawget(GoldFlipFrame, "guildInfo").shown, "Teilen aus: kein Hinweis")
 before = #sent
 scanWith({ [500] = 1000 })
 assert(#sent == before, "aus: keine Ankündigung")

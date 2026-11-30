@@ -9,6 +9,8 @@ ns.CHANGELOG = {
         "Neue Scans aus der Gilde werden automatisch geholt, ältere im Fenster \"Scans aus der Gilde\" "
             .. "(/gf gilde oder Einstellungen > Allgemein > Gilde).",
         "In der Scan-Abdeckung markiert ein violetter Punkt Stunden mit Daten aus der Gilde.",
+        "Fußzeile: \"Gilde: 19:42 von Bob erhalten\" bzw. \"an Bob gesendet\" zeigt den letzten Austausch; "
+            .. "ein Klick öffnet die Scans aus der Gilde.",
     } },
     { version = "1.33.0", items = {
         "Vendor-Flips: neuer Regler \"Vendor-Flips anzeigen ab\" (Einstellungen > Flips) mit feinen Schritten: "
