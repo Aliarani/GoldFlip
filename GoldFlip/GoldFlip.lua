@@ -37,6 +37,9 @@ local DEFAULTS = {
     topDeals        = true,  -- Upgrades: starke Verbesserung fast zum Händlerpreis hervorheben
     topFirst        = true,  -- Upgrades: Top-Deals immer oben, egal wie sortiert ist
     apiExport       = true,  -- Schnittstelle: Export für den GoldFlip-API-Server beim Ausloggen/Reload
+    guildShare      = true,  -- Gilde: eigene Scans anbieten und Scans der Gilde annehmen
+    guildAuto       = true,  -- Gilde: neue Scans automatisch holen, wenn sie neuer sind als die eigenen
+    guildNotify     = true,  -- Gilde: Hinweis im Chat bei geteilten und übernommenen Scans
 }
 
 local SCAN_TIMEOUT = 90 -- Sekunden, danach wird mit Teilergebnissen ausgewertet
@@ -1644,7 +1647,8 @@ local function FinishScanBody(partial)
     scan.active = false
     local mode = scan.mode
     local rep = scan.kind == "REPLICATE"
-    local n = StoreResults(scan.results or (not rep and C_AuctionHouse.GetBrowseResults()) or {}, mode, not partial)
+    local res = scan.results or (not rep and C_AuctionHouse.GetBrowseResults()) or {}
+    local n = StoreResults(res, mode, not partial)
     scan.results, scan.acc = nil, nil
     wipe(Market.countCache)
     if mode == "UPGRADE" then upgradeScanMeta = scan.meta end
@@ -1674,6 +1678,10 @@ local function FinishScanBody(partial)
     db.lastScanInfo = { t = time(), kind = rep and "Komplett-Scan" or "Scan", state = msg }
     if Market.FireCallbacks then
         Market.FireCallbacks("SCAN_FINISHED", mode == "UPGRADE" and "upgrade" or "market", rep and "replicate" or "browse")
+    end
+    if mode == "MARKET" and not partial and Market.GuildArchive then
+        local ok, err = pcall(Market.GuildArchive, res, rep)
+        if not ok then Print("Gilde: Scan konnte nicht archiviert werden: " .. tostring(err)) end
     end
     if missing > 0 then
         C_Timer.After(2, function() RetryPending(1, mode) end)
@@ -2259,6 +2267,22 @@ local function CreateSettings(parent)
         .. "stellt sie dann als REST bereit. /gf export bereitet ihn sofort vor.", "apiExport")
     EndCard()
 
+    Card("Gilde", "Scans mit der Gilde teilen: Wer GoldFlip hat, bekommt eure Scans (Handwerkswaren, Verbrauchsgüter, "
+        .. "Reagenzien) und füllt damit Preisverlauf, Median und Rhythmus. In der Scan-Abdeckung markiert ein "
+        .. "violetter Punkt Stunden mit Daten aus der Gilde. /gf gilde zeigt alle Scans der Gilde.")
+    f.guildToggle = Toggle("Scans mit der Gilde teilen", "Eigene Scans anbieten und Scans von Gildenmitgliedern annehmen.",
+        "guildShare")
+    f.guildAutoToggle = Toggle("Neue Scans automatisch holen", "Holt einen Gildenscan von selbst, wenn er neuer ist als "
+        .. "deine eigenen Daten. Ältere Scans holst du im Fenster \"Scans aus der Gilde\".", "guildAuto")
+    f.guildNotifyToggle = Toggle("Hinweis im Chat", "Meldet geteilte und übernommene Scans im Chat.", "guildNotify")
+    do
+        local b = T.Button(card, "Scans aus der Gilde", 180, 24)
+        b:SetPoint("TOPLEFT", 12, card.y)
+        b:SetScript("OnClick", function() Market.ShowGuildWindow() end)
+        card.y = card.y - 24 - 10
+    end
+    EndCard()
+
     Card("Daten")
     local bw = innerW
     local function CardButton(text, w, x)
@@ -2354,6 +2378,7 @@ local function CreateSettings(parent)
         self.autoToggle:Sync()
         self.minimapToggle:Sync()
         self.apiToggle:Sync()
+        self.guildToggle:Sync(); self.guildAutoToggle:Sync(); self.guildNotifyToggle:Sync()
         self.seasonToggle:Sync()
         self.undercutToggle:Sync()
         self.auctionatorToggle:Sync()
@@ -5009,6 +5034,12 @@ function Market.CreateCoverage(f)
             cell:SetPoint("TOPLEFT", 40 + h * cellW, y)
             cell.tex = cell:CreateTexture(nil, "ARTWORK")
             cell.tex:SetAllPoints()
+            -- violetter Punkt: Scan aus der Gilde in dieser Stunde
+            cell.dot = cell:CreateTexture(nil, "OVERLAY")
+            cell.dot:SetSize(4, 4)
+            cell.dot:SetPoint("TOPRIGHT", -1, -1)
+            cell.dot:SetColorTexture(0.75, 0.45, 1, 1)
+            cell.dot:Hide()
             cell.w, cell.h = w, h
             cell:EnableMouse(true)
             cell:SetScript("OnEnter", function(self)
@@ -5019,6 +5050,10 @@ function Market.CreateCoverage(f)
                     GameTooltip:AddLine(n == 1 and "1 Scan" or (n .. " Scans"), C.teal[1], C.teal[2], C.teal[3])
                 else
                     GameTooltip:AddLine("Noch nie gescannt", C.muted[1], C.muted[2], C.muted[3])
+                end
+                if (self.shared or 0) > 0 then
+                    GameTooltip:AddLine(self.shared == 1 and "1 Scan aus der Gilde" or (self.shared .. " Scans aus der Gilde"),
+                        0.75, 0.45, 1)
                 end
                 local pr = Market.rhythmProgress
                 if pr and pr.hourOk[self.h] then
@@ -5150,7 +5185,7 @@ function Market.RhythmHints(pr)
     else
         status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
     end
-    local legend = string.format("Streifen: grün = Uhrzeit geprüft (%d Tage), gelb = noch zu wenige Tage.", pr.hourMin)
+    local legend = string.format("Streifen: grün = Uhrzeit geprüft (%d Tage), gelb = noch zu wenige Tage. Punkt: Gilde.", pr.hourMin)
 
     local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
     local tip = {}
@@ -5205,6 +5240,9 @@ function Market.RefreshCoverage(o)
     for _, cell in ipairs(o.cells) do
         local n = grid[cell.w][cell.h]
         cell.n = n
+        local sh = db.coverageShared and db.coverageShared[cell.w] and db.coverageShared[cell.w][cell.h] or 0
+        cell.shared = sh
+        if sh > 0 then cell.dot:Show() else cell.dot:Hide() end
         if n > 0 then
             cell.tex:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 0.35 + 0.65 * (n / max))
         else
@@ -7506,6 +7544,364 @@ ff:SetScript("OnEvent", function(_, event)
 end)
 end
 
+do -- Gilde: Scans teilen (eigene Funktion: ihre Locals zählen nicht zur Dateiebene, Lua-Grenze 200)
+local function GuildModule()
+-- Nach jedem vollständigen Markt-Scan landet ein kompaktes Abbild (nur Handwerkswaren, Verbrauchsgüter,
+-- Reagenzien: die zählen für Rhythmus und Preise) im Archiv (db.scanArchive, je Realm, höchstens
+-- 6 Scans aus 7 Tagen; im Dauerscan höchstens einer je 30 Minuten). GoldFlip kündigt es im Gildenkanal
+-- an (unsichtbare Addon-Nachricht "A"). Wer es haben will, fragt per Gildenkanal ("R" mit Zielname),
+-- die Daten kommen per Flüstern in Stücken ("D"). Beim Einloggen fragt GoldFlip, wer was hat ("L").
+-- Eine eigene Drossel hält das Sendetempo (Stoß von 8, dann 1,5 Nachrichten pro Sekunde); meldet das
+-- Spiel eine Drosselung, wird später erneut gesendet. Übernommen wird nur von Gildenmitgliedern und nur,
+-- was angefragt wurde; Preise weit außerhalb des eigenen Medians werden verworfen.
+local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 8, 1.5
+local G = { list = {}, out = {}, downloads = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
+Market.Guild = G
+
+local DIG = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+local DV = {}
+for i = 1, #DIG do DV[string.sub(DIG, i, i)] = i - 1 end
+local function e62(n)
+    n = math.floor(n or 0)
+    if n == 0 then return "" end
+    local neg = n < 0
+    if neg then n = -n end
+    local out = ""
+    while n > 0 do
+        local r = n % 62
+        out = string.sub(DIG, r + 1, r + 1) .. out
+        n = (n - r) / 62
+    end
+    return (neg and "-" or "") .. out
+end
+local function d62(str)
+    if not str or str == "" then return 0 end
+    local neg = string.sub(str, 1, 1) == "-"
+    local n = 0
+    for i = neg and 2 or 1, #str do n = n * 62 + (DV[string.sub(str, i, i)] or 0) end
+    return neg and -n or n
+end
+local function me() return UnitName and UnitName("player") or "?" end
+local function shortName(sender) return (string.match(sender or "", "^([^%-]+)")) or sender end
+
+-- Liste { id, l, s, p, q } -> Text ("ID-Abstand:Stufe:Suffix:Preis:Menge;" in Basis 62)
+function Market.GuildEncode(list)
+    table.sort(list, function(a, b)
+        if a.id ~= b.id then return a.id < b.id end
+        if a.l ~= b.l then return a.l < b.l end
+        return a.s < b.s
+    end)
+    local out, prev = {}, 0
+    for i, it in ipairs(list) do
+        out[i] = e62(it.id - prev) .. ":" .. e62(it.l) .. ":" .. e62(it.s) .. ":" .. e62(it.p) .. ":" .. e62(it.q) .. ";"
+        prev = it.id
+    end
+    return table.concat(out)
+end
+function Market.GuildDecode(str)
+    local out, id = {}, 0
+    for a, l, s, p, q in string.gmatch(str or "", "([^:;]*):([^:;]*):([^:;]*):([^:;]*):([^:;]*);") do
+        id = id + d62(a)
+        local it = { id = id, l = d62(l), s = d62(s), p = d62(p), q = d62(q) }
+        it.key = string.format("%d:%d:%d:0", it.id, it.l, it.s)
+        out[#out + 1] = it
+    end
+    return out
+end
+
+local function enabled() return db and db.settings.guildShare ~= false and IsInGuild and IsInGuild() end
+
+local function SendRaw(m)
+    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return true end -- ohne Schnittstelle verwerfen
+    local ok, res = pcall(C_ChatInfo.SendAddonMessage, PREFIX, m.text, m.channel, m.target)
+    if not ok then return true end
+    return res == nil or res == true or res == 0
+        or (Enum and Enum.SendAddonMessageResult and res == Enum.SendAddonMessageResult.Success) or false
+end
+local function Pump()
+    G.pumping = false
+    local now = GetTime and GetTime() or time()
+    G.tokens = math.min(BURST, G.tokens + (now - (G.refill or now)) * RATE)
+    G.refill = now
+    while G.tokens >= 1 and #G.out > 0 do
+        if not SendRaw(G.out[1]) then G.tokens = 0; G.backoff = now break end -- gedrosselt: später nochmal
+        table.remove(G.out, 1)
+        G.tokens = G.tokens - 1
+    end
+    if #G.out > 0 then
+        G.pumping = true
+        C_Timer.After(G.backoff == now and 3 or 0.5, Pump)
+    end
+end
+local function Send(channel, target, text)
+    G.out[#G.out + 1] = { channel = channel, target = target, text = text }
+    if not G.pumping then Pump() end
+end
+Market.GuildSend = Send
+
+local KIND = { complete = "K", scan = "S" }
+local KIND_NAME = { K = "Komplett-Scan", S = "Scan" }
+local function Announce(e)
+    Send("GUILD", nil, string.format("A|%d|%d|%s|%d|%d", e.id, e.t, KIND[e.kind] or "S", e.n, #e.data))
+end
+
+-- eigenen Scan archivieren und ankündigen (aus FinishScanBody, nur vollständige Markt-Scans)
+function Market.GuildArchive(results, complete)
+    if not db or db.settings.guildShare == false then return end
+    local list = {}
+    for _, r in ipairs(results or {}) do
+        local ik = r.itemKey
+        if ik and ik.itemID and r.minPrice and r.minPrice > 0 and ns.L.IsSeasonal(ik.itemID) then
+            list[#list + 1] = { id = ik.itemID, l = ik.itemLevel or 0, s = ik.itemSuffix or 0, p = r.minPrice,
+                                q = r.totalQuantity or 0 }
+        end
+    end
+    if #list == 0 then return end
+    local now = time()
+    if type(db.scanArchive) ~= "table" then db.scanArchive = {} end
+    local arch = {}
+    for _, e in ipairs(db.scanArchive) do
+        if type(e) == "table" and now - (e.t or 0) <= KEEP_DAYS * 86400 then arch[#arch + 1] = e end
+    end
+    table.sort(arch, function(a, b) return a.t > b.t end)
+    local entry = { id = now, t = now, kind = complete and "complete" or "scan", n = #list, data = Market.GuildEncode(list) }
+    -- Dauerscan: höchstens ein Abbild je 30 Minuten (das jüngste wird ersetzt, Komplett-Scans bleiben)
+    if arch[1] and now - arch[1].t < 1800 and (arch[1].kind ~= "complete" or complete) then table.remove(arch, 1) end
+    table.insert(arch, 1, entry)
+    while #arch > KEEP do table.remove(arch) end
+    db.scanArchive = arch
+    if enabled() and now - G.lastAnnounce >= 600 or (enabled() and complete) then
+        G.lastAnnounce = now
+        Announce(entry)
+    end
+end
+
+-- Scan aus der Gilde übernehmen
+function Market.GuildImport(entry, data)
+    if not db then return 0 end
+    local items = Market.GuildDecode(data)
+    local t = entry.t
+    local fresh = t > (db.lastRecordAt or 0) + 600 -- neuer als der eigene Preisverlauf: auch dorthin
+    local n = 0
+    for _, it in ipairs(items) do
+        local h = db.history[it.key]
+        local med = h and #h > 0 and Median(h)
+        if not med or (it.p <= med * 10 and it.p >= med / 10) then
+            if fresh then AddSample(it.key, it.p) end
+            ns.L.RecordDaily(db, it.key, it.p, t)
+            ns.L.RecordSeasonShared(db, it.key, it.id, it.p, it.q, t)
+            n = n + 1
+        end
+    end
+    ns.L.RecordCoverageShared(db, t)
+    if type(db.guildImported) ~= "table" then db.guildImported = {} end
+    db.guildImported[entry.from .. ":" .. entry.id] = time()
+    wipe(Market.seasonCache)
+    -- Tage aus der Vergangenheit erst nach einer ruhigen Minute auswerten: so passen Scans mehrerer
+    -- Gildenmitglieder vom selben Tag zusammen
+    G.finToken = (G.finToken or 0) + 1
+    local tk = G.finToken
+    C_Timer.After(120, function() if tk == G.finToken and db then ns.L.FinalizeShared(db) end end)
+    QueueEvaluate("MARKET")
+    if db.settings.guildNotify ~= false then
+        Print(string.format("Scan von %s übernommen (%s, %d Items).", entry.from, date("%d.%m. %H:%M", t), n))
+    end
+    RefreshUI()
+    if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+    return n
+end
+
+-- Downloads ohne Antwort (Absender offline, Scan inzwischen ersetzt) nach 10 Minuten aufgeben
+function Market.GuildPurge()
+    for k, dl in pairs(G.downloads) do
+        if time() - (dl.last or dl.started) > 600 then G.downloads[k] = nil end
+    end
+end
+
+function Market.GuildRequest(entry)
+    if not enabled() or not entry then return false end
+    Market.GuildPurge()
+    local dl = G.downloads[entry.from .. ":" .. entry.id]
+    if dl then return false end
+    G.downloads[entry.from .. ":" .. entry.id] = { entry = entry, parts = {}, got = 0, started = time() }
+    Send("GUILD", nil, string.format("R|%s|%d", entry.from, entry.id))
+    if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+    return true
+end
+
+function Market.GuildAsk()
+    if not enabled() then return false end
+    G.lastList = time()
+    Send("GUILD", nil, "L")
+    return true
+end
+
+local function Imported(e) return db and type(db.guildImported) == "table" and db.guildImported[e.from .. ":" .. e.id] end
+Market.GuildImported = Imported
+
+local function OnMessage(text, channel, sender)
+    local from = shortName(sender)
+    if from == me() or not db then return end
+    local kind = string.sub(text, 1, 1)
+    Market.GuildPurge()
+    if kind == "A" and channel == "GUILD" then
+        local id, t, k, n, size = string.match(text, "^A|(%d+)|(%d+)|(%a)|(%d+)|(%d+)$")
+        if not id then return end
+        local key = from .. ":" .. id
+        local isNew = not G.list[key]
+        local e = G.list[key] or { from = from, id = tonumber(id) }
+        e.t, e.kind, e.n, e.size, e.seen = tonumber(t), k, tonumber(n), tonumber(size), time()
+        G.list[key] = e
+        if isNew and not Imported(e) then
+            local recent = time() - e.t < 7200
+            if recent and db.settings.guildNotify ~= false then
+                Print(string.format("%s hat einen %s geteilt (%s, %d Items). /gf gilde zeigt alle Scans der Gilde.",
+                    from, KIND_NAME[k] or "Scan", date("%d.%m. %H:%M", e.t), e.n))
+            end
+            -- automatisch holen, wenn neuer als deine eigenen Daten und gerade nichts anderes lädt
+            if db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600 and not next(G.downloads) then
+                Market.GuildRequest(e)
+            end
+        end
+        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+    elseif kind == "L" and channel == "GUILD" then
+        if not enabled() or time() - (G.lastAnswer or 0) < 60 then return end
+        G.lastAnswer = time()
+        C_Timer.After(1 + math.random() * 4, function()
+            for _, e in ipairs(db.scanArchive or {}) do Announce(e) end
+        end)
+    elseif kind == "R" and channel == "GUILD" then
+        local target, id = string.match(text, "^R|([^|]+)|(%d+)$")
+        if target ~= me() or not enabled() then return end
+        for _, e in ipairs(db.scanArchive or {}) do
+            if e.id == tonumber(id) then
+                local total = math.ceil(#e.data / CHUNK)
+                for i = 1, total do
+                    Send("WHISPER", sender, string.format("D|%d|%d|%d|%s", e.id, i, total,
+                        string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)))
+                end
+                break
+            end
+        end
+    elseif kind == "D" and channel == "WHISPER" then
+        local id, seq, total, payload = string.match(text, "^D|(%d+)|(%d+)|(%d+)|(.*)$")
+        local dl = id and G.downloads[from .. ":" .. id]
+        if not dl then return end -- nicht angefragt: verwerfen
+        seq, total = tonumber(seq), tonumber(total)
+        if not dl.parts[seq] then dl.parts[seq], dl.got = payload, dl.got + 1 end
+        dl.last = time()
+        dl.total = total
+        if dl.got >= total then
+            G.downloads[from .. ":" .. id] = nil
+            local ok, err = pcall(Market.GuildImport, dl.entry, table.concat(dl.parts, "", 1, total))
+            if not ok then Print("|cffff6060Gildenscan konnte nicht übernommen werden:|r " .. tostring(err)) end
+        end
+        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+    end
+end
+Market.GuildOnMessage = OnMessage
+
+local gf = CreateFrame("Frame")
+gf:RegisterEvent("CHAT_MSG_ADDON")
+gf:RegisterEvent("PLAYER_LOGIN")
+gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
+    if event == "PLAYER_LOGIN" then
+        if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
+        C_Timer.After(20, function() if enabled() then Market.GuildAsk() end end)
+        return
+    end
+    if prefix == PREFIX and type(text) == "string" then
+        local ok, err = pcall(OnMessage, text, channel, sender)
+        if not ok and db and db.debug then Print("Gilde: " .. tostring(err)) end
+    end
+end)
+
+-- Fenster "Scans aus der Gilde"
+local win
+local ROWS = 12
+function Market.RefreshGuildWindow()
+    if not win or not win:IsShown() then return end
+    local list = {}
+    for _, e in pairs(G.list) do list[#list + 1] = e end
+    table.sort(list, function(a, b) return a.t > b.t end)
+    for i = 1, ROWS do
+        local row, e = win.rows[i], list[i]
+        if e then
+            local dl = G.downloads[e.from .. ":" .. e.id]
+            row.text:SetText(string.format("%s  %s%s|r  ·  %s  ·  %d Items", e.from, T.Hex(C.muted),
+                ns.L.WEEKDAYS_SHORT[tonumber(date("%w", e.t))] .. date(" %d.%m. %H:%M", e.t), KIND_NAME[e.kind] or "Scan", e.n or 0))
+            if Imported(e) then
+                row.btn:SetText("übernommen"); row.btn:Disable()
+            elseif dl then
+                row.btn:SetText(dl.total and string.format("lädt %d %%", math.floor(dl.got / dl.total * 100)) or "angefragt")
+                row.btn:Disable()
+            else
+                row.btn:SetText("Holen"); row.btn:Enable()
+            end
+            row.entry = e
+            row:Show()
+        else
+            row.entry = nil
+            row:Hide()
+        end
+    end
+    win.empty:SetShown(#list == 0)
+    win.foot:SetText(string.format("Eigene Scans zum Teilen: %d  ·  %s", #(db and db.scanArchive or {}),
+        enabled() and "Teilen ist an" or (T.Hex(C.orange) .. "Teilen ist aus oder keine Gilde|r")))
+end
+function Market.ShowGuildWindow()
+    if not win then
+        win = CreateFrame("Frame", nil, UIParent)
+        win:SetSize(560, 82 + ROWS * 24)
+        win:SetPoint("CENTER", 0, 40)
+        win:SetFrameStrata("DIALOG")
+        win:SetMovable(true)
+        win:EnableMouse(true)
+        win:RegisterForDrag("LeftButton")
+        win:SetScript("OnDragStart", win.StartMoving)
+        win:SetScript("OnDragStop", win.StopMovingOrSizing)
+        T.Panel(win, C.bg or C.panel)
+        local title = T.Text(win, 14, C.accent)
+        title:SetPoint("TOPLEFT", 12, -10)
+        title:SetText("Scans aus der Gilde")
+        local close = T.Button(win, "X", 24, 22, "ghost")
+        close:SetPoint("TOPRIGHT", -6, -6)
+        close:SetScript("OnClick", function() win:Hide() end)
+        local ask = T.Button(win, "Gilde fragen", 110, 22)
+        ask:SetPoint("TOPRIGHT", close, "TOPLEFT", -6, 0)
+        ask:SetScript("OnClick", function() Market.GuildAsk() end)
+        T.Tooltip(ask, "Gilde fragen", "Fragt alle Gildenmitglieder mit GoldFlip, welche Scans sie haben.")
+        win.rows = {}
+        for i = 1, ROWS do
+            local row = CreateFrame("Frame", nil, win)
+            row:SetSize(536, 22)
+            row:SetPoint("TOPLEFT", 12, -36 - (i - 1) * 24)
+            row.text = T.Text(row, 11, C.text)
+            row.text:SetPoint("LEFT", 0, 0)
+            row.text:SetPoint("RIGHT", -110, 0)
+            row.text:SetJustifyH("LEFT")
+            row.text:SetWordWrap(false)
+            row.btn = T.Button(row, "Holen", 100, 20)
+            row.btn:SetPoint("RIGHT", 0, 0)
+            row.btn:SetScript("OnClick", function() if row.entry then Market.GuildRequest(row.entry) end end)
+            win.rows[i] = row
+        end
+        win.empty = T.Text(win, 11, C.muted)
+        win.empty:SetPoint("TOPLEFT", 12, -40)
+        win.empty:SetWidth(536)
+        win.empty:SetJustifyH("LEFT")
+        win.empty:SetText("Noch keine Scans aus der Gilde gesehen. Sobald ein Gildenmitglied mit GoldFlip scannt, "
+            .. "erscheint es hier. \"Gilde fragen\" holt die Liste sofort.")
+        win.foot = T.Text(win, 11, C.muted)
+        win.foot:SetPoint("BOTTOMLEFT", 12, 10)
+    end
+    win:Show()
+    Market.RefreshGuildWindow()
+end
+end
+GuildModule()
+end
+
 ---------------------------------------------------------------------------
 -- Slash-Befehle (optional, alles geht auch per Maus)
 ---------------------------------------------------------------------------
@@ -7571,6 +7967,8 @@ SlashCmdList["GOLDFLIP"] = function(msg)
         for k in pairs(db.realms or {}) do realms[#realms + 1] = k end
         table.sort(realms)
         Print("  Gespeicherte Realms/Fraktionen: " .. (#realms > 0 and table.concat(realms, ", ") or "-"))
+    elseif cmd == "gilde" or cmd == "guild" then
+        Market.ShowGuildWindow()
     elseif cmd == "config" or cmd == "einstellungen" then
         ui:Show()
         settingsUI:Show()
@@ -7579,6 +7977,6 @@ SlashCmdList["GOLDFLIP"] = function(msg)
         if ui:IsShown() then ui:Hide() else ui:Show(); RefreshUI() end
     else
         Print("/gf öffnet das Fenster. Alles Weitere geht per Maus.")
-        Print("Kurzbefehle: /gf scan, /gf upgrades, /gf config, /gf tutorial, /gf talente, /gf daten")
+        Print("Kurzbefehle: /gf scan, /gf upgrades, /gf config, /gf gilde, /gf tutorial, /gf talente, /gf daten")
     end
 end

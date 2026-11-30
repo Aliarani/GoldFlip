@@ -237,6 +237,18 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
   - Ein Wert erscheint erst ab 2 Fenstern.
+- **Gilde (ab 1.34, Branch `gilden-austausch`):** `GuildModule` in GoldFlip.lua (eigene Funktion, damit
+  ihre Locals nicht zur Dateiebene zählen). Präfix `GoldFlip`, Nachrichten: `A|id|t|K/S|n|bytes`
+  (Ankündigung, Gilde), `L` (wer hat was, Gilde), `R|Ziel|id` (Anfrage, Gilde), `D|id|nr|gesamt|daten`
+  (Flüstern an den Anfragenden). Archiv `db.scanArchive` (Realm-Feld, 6 Scans / 7 Tage, im Dauerscan einer je
+  30 Min., nur `L.IsSeasonal`-Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
+  1,5/s, bei Drosselung durch das Spiel 3 s Pause. Übernahme `Market.GuildImport`: nur angefragte Daten,
+  Preise außerhalb Median ×10 / ÷10 verworfen; Preisverlauf nur, wenn neuer als `db.lastRecordAt`;
+  `L.RecordDaily`, `L.RecordSeasonShared` (vergangene Tage in `s.ext`, ausgewertet von `L.FinalizeShared`
+  nach 2 Min. Ruhe und beim Speichern), `L.RecordCoverageShared` → `db.coverageShared` (in der Ablage
+  `r.shared`, violetter Punkt). `db.guildImported` merkt übernommene Scans. Einstellungen `guildShare`,
+  `guildAuto`, `guildNotify`. Downloads ohne Antwort verfallen nach 10 Min. Ingame noch nicht geprüft:
+  Drossel auf Forever, Empfang über den Gildenkanal.
 - **Rezepte:** `L.CaptureRecipes` übernimmt nichts aus fremden Berufsfenstern (`L.IsForeignTradeSkill`:
   im Chat verlinkt, Gilde, NPC). Beim Login löst `L.PruneForeignRecipes` den Charakter von Rezepten aus
   Berufen, die er laut `L.PlayerProfessions` (Fertigkeiten-Liste) nicht hat; ist eine Gruppe zugeklappt,
@@ -264,7 +276,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..56`.
+  Run-Skripten erweitern; dort steht jeweils `4..57`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

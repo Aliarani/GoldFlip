@@ -713,6 +713,62 @@ do
         return true
     end
 
+    -- Scan aus der Gilde übernehmen. Gehört er zum laufenden oder einem neueren Tag, zählt er wie ein
+    -- eigener Scan. Für einen schon ausgewerteten Tag sammelt s.ext die Stunden dieses Tages (auch von
+    -- mehreren Gildenmitgliedern) und wertet sie mit L.FinalizeShared als eigenen Vergleichstag aus.
+    function L.RecordSeasonShared(db, key, itemID, price, qty, t)
+        if type(db.season) ~= "table" then db.season = {} end
+        if not L.IsSeasonal(itemID) or not price or price <= 0 then return false end
+        local s = db.season[key]
+        local d = tonumber(date("%Y%m%d", t))
+        if type(s) ~= "table" or s.v ~= 2 or not s.day or d >= s.day.d then
+            return L.RecordSeason(db, key, itemID, price, qty, t)
+        end
+        s.ext = s.ext or {}
+        local day = s.ext[d]
+        if not day then
+            day = { d = d, t = t, w = tonumber(date("%w", t)), h = {} }
+            s.ext[d] = day
+        end
+        local hour = tonumber(date("%H", t))
+        local c = day.h[hour]
+        qty = qty or 0
+        if c then
+            c.n = c.n + 1
+            c.p = c.p + (price - c.p) / c.n
+            c.q = c.q + (qty - c.q) / c.n
+        else
+            day.h[hour] = { p = price, q = qty, n = 1 }
+        end
+        return true
+    end
+
+    -- gesammelte Gildentage auswerten (nach einem übernommenen Scan und beim Speichern)
+    function L.FinalizeShared(db)
+        local n = 0
+        for _, s in pairs(db.season or {}) do
+            if type(s) == "table" and s.ext then
+                local keep = s.day
+                for _, day in pairs(s.ext) do
+                    s.day = day
+                    Finalize(s)
+                    n = n + 1
+                end
+                s.day, s.ext = keep, nil
+                -- Tagesniveaus wieder nach Zeit ordnen, je Tag nur eines
+                table.sort(s.lv, function(a, b) return a.t < b.t end)
+                local seen, out = {}, {}
+                for _, e in ipairs(s.lv) do
+                    local dk = date("%Y%m%d", e.t)
+                    if not seen[dk] then seen[dk] = true; out[#out + 1] = e end
+                end
+                while #out > LEVEL_KEEP do table.remove(out, 1) end
+                s.lv = out
+            end
+        end
+        return n
+    end
+
     -- Tage, die nicht mehr heute sind, auswerten (beim Laden: der nächste Scan des Items kann
     -- lange auf sich warten lassen)
     function L.FinalizeSeasonDays(db, t)
@@ -988,7 +1044,7 @@ L.TimeLabel = TimeLabel
 -- nichts doppelt gespeichert wird.
 
 L.REALM_FIELDS = { "history", "log", "ledger", "seenMail", "daily",
-                   "velocity", "watch" }
+                   "velocity", "watch", "scanArchive", "guildImported" }
 -- Rhythmus und Scan-Abdeckung liegen in einer eigenen Datei (siehe unten)
 L.RHYTHM_FIELDS = { "season", "coverage" }
 
@@ -1249,6 +1305,7 @@ function L.BindRhythm(db, store, key, isFile)
     r.dayFix = nil -- Merker der Reparatur aus 1.29.6, im neuen Modell überflüssig
     db.season = season
     db.coverage = L.DecodeCoverage(r.coverage)
+    db.coverageShared = L.DecodeCoverage(r.shared) -- Stunden mit Scans aus der Gilde (Marker)
     rhythm.store, rhythm.key, rhythm.file = store, key, isFile and true or false
     L.FinalizeSeasonDays(db)
     return old
@@ -1256,7 +1313,7 @@ end
 
 -- Vorläufig, bis Realm und Fraktion bekannt sind (wird nicht gespeichert)
 function L.BindRhythmTemp(db)
-    db.season, db.coverage = {}, {}
+    db.season, db.coverage, db.coverageShared = {}, {}, {}
     rhythm.store, rhythm.key = nil, nil
 end
 
@@ -1265,12 +1322,14 @@ function L.SaveRhythm(db)
     local store, key = rhythm.store, rhythm.key
     if not (store and key and type(db.season) == "table") then return false end
     local r = StoreRealm(store, key)
+    if L.FinalizeShared then L.FinalizeShared(db) end
     local enc = {}
     for item, s in pairs(db.season) do
         if type(s) == "table" and s.all and s.all.n then enc[item] = L.EncodeSeason(s) end
     end
     r.season = enc
     r.coverage = L.EncodeCoverage(db.coverage)
+    r.shared = db.coverageShared and next(db.coverageShared) and L.EncodeCoverage(db.coverageShared) or nil
     r.saved = time()
     return true
 end
@@ -1278,7 +1337,7 @@ end
 function L.UnbindRhythm(db)
     local saved = L.SaveRhythm(db)
     if saved and rhythm.file then db.rhythmFile = true end -- Merker: die eigene Datei wird benutzt
-    db.season, db.coverage = nil, nil
+    db.season, db.coverage, db.coverageShared = nil, nil, nil
     rhythm.store, rhythm.key = nil, nil
     return saved
 end
@@ -1380,6 +1439,16 @@ end
 ---------------------------------------------------------------------------
 -- Scan-Abdeckung: wann (Wochentag x Stunde) wurde schon gescannt
 ---------------------------------------------------------------------------
+
+-- Stunde mit einem Scan aus der Gilde merken (eigener Zähler, für den Marker in der Scan-Abdeckung)
+function L.RecordCoverageShared(db, t)
+    if type(db.coverageShared) ~= "table" then db.coverageShared = {} end
+    local c = db.coverageShared
+    local w, h = tonumber(date("%w", t)), tonumber(date("%H", t))
+    c[w] = c[w] or {}
+    c[w][h] = (c[w][h] or 0) + 1
+    if not c.last or t > c.last then c.last = t end
+end
 
 function L.RecordCoverage(db, t)
     t = t or time()

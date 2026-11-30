@@ -3,6 +3,13 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.34.0", items = {
+        "Neu (Test): Scans mit der Gilde teilen. Wer in der Gilde GoldFlip hat, bekommt eure Scans "
+            .. "(Handwerkswaren, Verbrauchsgüter, Reagenzien) und füllt damit Preisverlauf, Median und Rhythmus.",
+        "Neue Scans aus der Gilde werden automatisch geholt, ältere im Fenster \"Scans aus der Gilde\" "
+            .. "(/gf gilde oder Einstellungen > Allgemein > Gilde).",
+        "In der Scan-Abdeckung markiert ein violetter Punkt Stunden mit Daten aus der Gilde.",
+    } },
     { version = "1.33.0", items = {
         "Vendor-Flips: neuer Regler \"Vendor-Flips anzeigen ab\" (Einstellungen > Flips) mit feinen Schritten: "
             .. "1-99 Kupfer, 1-99 Silber, dann Gold. Mit - und + oder dem Mausrad genau einstellen.",

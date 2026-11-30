@@ -644,7 +644,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.33.0"] }
+        addonVersion: { type: string, examples: ["1.34.0"] }
         current: { type: boolean }
 
     SectionMeta:
@@ -796,7 +796,7 @@ components:
         key: { type: string }
         itemID: { type: integer }
         name: { type: string }
-        preliminary: { type: boolean, description: "Erste Tendenz, noch nicht geprüft (ab 1.33.0: Uhrzeit nach 2 Tagen, geprüft ab 3)" }
+        preliminary: { type: boolean, description: "Erste Tendenz, noch nicht geprüft (ab 1.34.0: Uhrzeit nach 2 Tagen, geprüft ab 3)" }
         averagePrice: { $ref: "#/components/schemas/Copper" }
         cheapAt: { type: string, examples: ["Sa 15 Uhr"] }
         cheapPct: { type: number, description: Abweichung vom Durchschnitt in % }
