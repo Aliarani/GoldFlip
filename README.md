@@ -1,2 +1,81 @@
 # GoldFlip
-Addon for World of Warcraft Forever
+
+**Auktionshaus-Addon für WoW: Forever** (Classic+, Stufe 60, deutscher Client).
+
+GoldFlip scannt das Auktionshaus und zeigt dir, womit sich Gold verdienen lässt: Angebote weit unter
+dem üblichen Preis, Items, die der Händler teurer ankauft, als sie im AH kosten, und günstige
+Ausrüstung, die deinen Charakter wirklich besser macht.
+
+## Was GoldFlip kann
+
+| Tab | Was du siehst |
+|---|---|
+| **Snipes** | Angebote deutlich unter dem Median deiner früheren Scans. Gegengeprüft mit Auctionator (falls installiert), mit dem Rest des Angebots aus dem Komplett-Scan und mit dem Markttrend, damit ein gefallener Markt nicht als Schnäppchen erscheint. |
+| **Vendor** | Items, die im AH billiger sind als beim Händler. Kaufen, verkaufen, fertig. |
+| **Handwerk** | Lohnt sich das Herstellen mit Materialien aus dem AH? Auch für Rezepte, die du noch nicht gelernt hast. |
+| **Upgrades** | Günstige Ausrüstung, bewertet mit Stat-Gewichten für jede Klasse und Spec (abgeglichen mit Wowhead und den BiS-Listen von wowtbc.gg). Berücksichtigt Treffer- und Expertise-Caps mit deinen echten Werten, Waffentempo, Waffenfertigkeit, Procs, Zufallswerte („… des Tigers“) und Verzauberungen, die beim Tausch verloren gehen. Die stärksten Schnäppchen je Platz werden als Top-Deal hervorgehoben. |
+| **Verkaufen** | Dein Bestand aus dem Kassenbuch mit Preisvorschlag und geschätzter Zeit, bis die Ware weg ist. |
+| **Log** | Alle gefundenen Deals der letzten Tage. |
+| **Finanzen** | Einnahmen, Ausgaben, Gewinn pro Tag, Preisverläufe und der **Rhythmus**: zu welcher Uhrzeit und an welchem Wochentag Handwerkswaren und Verbrauchsgüter billig oder teuer sind. Verglichen wird am selben Tag, angezeigt werden nur Muster, die deutlich über der üblichen Preisschwankung liegen. |
+
+Dazu:
+- **Dauerscan** und **Komplett-Scan** (das ganze AH in einem Rutsch, alle 15 Minuten möglich).
+- Einstellungen in übersichtlichen Seiten, Minimap-Knopf, Einführung hinter dem **?**-Knopf.
+- Knopf **„Neu“** mit dem Änderungsprotokoll im Spiel.
+- **Export** für eigene Auswertungen: Lua-API `GoldFlipAPI.v1` für andere Addons und ein kleiner
+  REST-Server ([GoldFlip-API](GoldFlip-API/README.md), beschrieben in OpenAPI).
+
+## Installation
+
+### Mit WowUp (empfohlen, bekommt Updates automatisch)
+1. In WowUp deine **WoW-Forever-Installation** hinzufügen.
+2. **Get Addons → Install from URL** und diese Adresse eintragen:
+   `https://github.com/Aliarani/GoldFlip`
+3. Fertig. Neue Versionen zeigt WowUp an, samt Änderungen.
+
+### Von Hand
+1. Unter [Releases](https://github.com/Aliarani/GoldFlip/releases) die neueste Datei
+   `GoldFlip-X.Y.Z-forever.zip` herunterladen.
+2. Entpacken nach `World of Warcraft\_forever_\Interface\AddOns\`.
+   Es entstehen zwei Ordner: **GoldFlip** und **GoldFlip_Rhythmus**.
+
+`GoldFlip_Rhythmus` ist ein kleines Begleit-Addon. Es sorgt nur dafür, dass die Rhythmus-Daten in
+einer eigenen Datei liegen und bei Updates sicher erhalten bleiben. Bitte beide Ordner aktivieren.
+
+## Benutzung
+
+Öffne das Auktionshaus und klicke auf **Markt scannen**. Alles Weitere geht per Maus:
+Klick auf eine Zeile sucht das Item im AH, Rechtsklick blendet es aus, Strg+Klick setzt es auf die
+Merkliste.
+
+| Befehl | Wirkung |
+|---|---|
+| `/gf` | Fenster öffnen oder schließen |
+| `/gf scan` | Markt scannen |
+| `/gf upgrades` | Upgrades suchen |
+| `/gf config` | Einstellungen |
+| `/gf tutorial` | Einführung |
+| `/gf minimap` | Minimap-Knopf zurückholen |
+| `/gf export` | Export vorbereiten (wird bei `/reload` oder Logout geschrieben) |
+| `/gf daten` | Datenstand und Diagnose |
+
+**Tipp für den Rhythmus:** An einem Tag zu zwei Uhrzeiten scannen (z. B. mittags und abends).
+Nach zwei solchen Tagen gibt es erste Tendenzen, ab drei Tagen geprüfte Muster.
+
+## Hinweise
+
+- Gemacht für **WoW: Forever** mit deutschem Client und moderner AH-Oberfläche.
+- Daten werden pro Realm und Fraktion getrennt gespeichert.
+- Stat-Gewichte sind Schätzungen nach Guides und Simulationen. Set-Boni und die meisten
+  Benutzen-Effekte von Schmuckstücken werden noch nicht bewertet.
+
+## Entwicklung
+
+Tests laufen gegen WoW-Stubs mit einem beliebigen Lua 5.1 bis 5.4:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File dev\tests\run_tests.ps1
+```
+
+Ein neues Release entsteht, wenn ein Tag `vX.Y.Z` gepusht wird. Der Workflow baut das Zip und übernimmt
+den passenden Eintrag aus `GoldFlip/Changelog.lua` als Release-Text, den WowUp beim Update anzeigt.

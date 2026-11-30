@@ -28,9 +28,13 @@ jobs:
       - name: Zip bauen (nur die beiden Addon-Ordner)
         run: zip -r "GoldFlip-$V-forever.zip" GoldFlip GoldFlip_Rhythmus -x "*/.git*"
 
+      # Release-Text aus GoldFlip/Changelog.lua (wird in WowUp beim Update angezeigt)
+      - name: Changelog als Release-Text
+        run: perl .github/scripts/release_notes.pl GoldFlip/Changelog.lua "$V" > notes.md
+
       - name: Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v$V" "GoldFlip-$V-forever.zip" \
-            --title "GoldFlip $V" --generate-notes --target "$GITHUB_SHA"
+            --title "GoldFlip $V" --notes-file notes.md --target "$GITHUB_SHA"

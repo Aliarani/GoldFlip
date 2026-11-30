@@ -142,6 +142,18 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   `ns.PROFILES`, `ns.SUFFIX_STATS`, `ns.TooltipItemKeyStats`, `ns.EnchantRaw`.
 - Die Gewichte stammen aus den Forever-Guides (Icy Veins, Warcraft Tavern) und wurden mit
   wowtbc.gg/warcraftforever/bis-list abgeglichen.
+- **1.31:** Gewichte gegen Wowhead (Forever-Guides, Stat-Seiten) und die simulierten Pre-Raid-Listen von
+  wowtbc.gg geprüft (Daten unter `/page-data/warcraftforever/bis-list/<spec>/page-data.json`: Ranglisten
+  mit Abstand in %, Forever-Werte jedes Items; Heiler-Listen sind nicht simuliert). Übernommen nur, was die
+  Übereinstimmung verbessert: Krit ×1,4 (phys. DPS), Zauberdurchschlag 1,0 (Caster), Schutz-Paladin
+  Treffer/Expertise/Krit/Tempo = 21/15/12/7 × Zaubermacht (nach Cap 9/7,5), Schutz-Krieger Treffer 24,
+  Expertise 18, Vergelter komplett nach Wowhead (in AP umgerechnet), Waffenfertigkeit 10–14, Hexer
+  Ausdauer 0,1 / Int 0,2. Heiler: `sp` = 1.
+- **Zauberschaden `sd`:** `ITEM_MOD_SPELL_DAMAGE_DONE_SHORT` ist nur der Schadensanteil (Heil-Items melden
+  Heilung und Schaden getrennt, ingame geprüft). `ns.FinishWeights` setzt `w.sd` = 0 für Heiler (`heal` > 0),
+  sonst = `w.sp`. `SPELL_POWER` („Schaden und Heilung“) bleibt `sp`.
+- **Release-Text:** `.github/scripts/release_notes.pl` macht aus dem Changelog-Eintrag der Version die
+  Release-Notizen (WowUp zeigt sie an). Fehlt der Eintrag, bricht der Workflow ab.
 
 ### GoldFlip.lua – Upgrades
 - `EvaluateUpgrade`, `EquippedScore` und `UpgradeContext` (Feld `strict` = Waffen laut Build).
@@ -236,7 +248,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..53`.
+  Run-Skripten erweitern; dort steht jeweils `4..54`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

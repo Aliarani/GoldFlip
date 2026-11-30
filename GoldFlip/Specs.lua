@@ -53,7 +53,7 @@ ns.STAT_NAMES = {
     str = "Stärke", agi = "Beweglichkeit", sta = "Ausdauer", int = "Intelligenz",
     spi = "Willenskraft", armor = "Rüstung", ap = "Angriffskraft", rap = "Distanz-AP",
     hit = "Trefferchance", shit = "Zaubertreffer", crit = "Kritisch", scrit = "Zauberkritisch",
-    haste = "Tempo", exp = "Expertise", sp = "Zaubermacht", heal = "Heilmacht",
+    haste = "Tempo", exp = "Expertise", sp = "Zaubermacht", sd = "Zauberschaden", heal = "Heilmacht",
     mp5 = "MP5", def = "Verteidigung", dodge = "Ausweichen", parry = "Parieren",
     block = "Blocken", bv = "Blockwert", spen = "Zauberdurchschlag", dps = "Waffen-DPS",
     rdps = "Fernkampf-DPS", wskill = "Waffenfertigkeit", speed = "Waffentempo", procdps = "Proc (geschätzt)",
@@ -85,16 +85,16 @@ ns.CLASSES = {
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke; Zweihandwaffe
             { id = "ARMS", name = "Waffen", tree = 1, src = "arms-warrior-melee-dps", swing = { two = 0.3 },
               gear = { two = W_STR2, ranged = R_PHYS }, caps = { hit = 8 },
-              w = { dps = 7, hit = 14, exp = 12, crit = 11, str = 1, agi = 0.55, ap = 0.5, haste = 6, rdps = 0.3 } },
+              w = { dps = 7, hit = 14, exp = 12, crit = 15, wskill = 12, str = 1, agi = 0.55, ap = 0.5, haste = 6, rdps = 0.3 } },
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke; zwei Einhandwaffen
             { id = "FURY", name = "Furor", tree = 2, src = "fury-warrior-melee-dps", swing = { one = 0.1 },
               gear = { one = W_STR1, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
-              w = { dps = 6, hit = 14, exp = 12, crit = 11, str = 1, agi = 0.55, ap = 0.5, haste = 7, rdps = 0.3 } },
+              w = { dps = 6, hit = 14, exp = 12, crit = 15, wskill = 12, str = 1, agi = 0.55, ap = 0.5, haste = 7, rdps = 0.3 } },
             -- offensiv: Treffer, Expertise, Bew., Stärke, Ausd. | defensiv: Ausd., Rüstung, Bew., Ausw./Parieren, Vert.
             { id = "PROT", name = "Schutz", tree = 3, tank = true, src = "protection-warrior-tank", swing = { fastOne = 60 },
               gear = { one = { AXE1, MACE1, SWORD1, FIST, DAGGER }, oh = "shield", ranged = R_PHYS },
               caps = { hit = 8, def = 440 },
-              w = { hit = 10, exp = 9, agi = 1.0, str = 0.8, ap = 0.4, dps = 2.5, crit = 5,
+              w = { hit = 24, exp = 18, haste = 8.4, agi = 1.0, str = 0.8, ap = 0.4, dps = 2.5, crit = 5,
                     sta = 1.5, armor = 0.08, def = 1.0, dodge = 14, parry = 13, block = 6, bv = 0.5, rdps = 0.2 } },
         },
     },
@@ -106,7 +106,7 @@ ns.CLASSES = {
             -- Heilung > Int > Willenskraft > MP5 > Krit; Einhand + Schild oder Nebenhand (keine Stäbe)
             { id = "HOLY", name = "Heilig", tree = 1, caster = true, src = "holy-paladin-healer",
               gear = { one = { MACE1, SWORD1, AXE1 }, oh = "shield,hold" },
-              w = { heal = 1, sp = 0.8, int = 0.9, spi = 0.7, mp5 = 0.6, scrit = 6 } },
+              w = { heal = 1, sp = 1, int = 0.9, spi = 0.7, mp5 = 0.6, scrit = 6 } },
             -- Immer Einhand + Schild, Waffen-DPS zählt (Zauberwaffen meist schlecht).
             -- Eigene Gewichte je Spielweise nach den drei Prioritätslisten des Forever-Guides
             -- (Defensiv / Ausgewogen / Offensiv), mit Stufen: Treffer bis 8 % (Nahkampf), dann
@@ -115,24 +115,25 @@ ns.CLASSES = {
               gear = { one = { MACE1, SWORD1, AXE1 }, oh = "shield" },
               tiers = { hit = { { 8, "hit" }, { 17, "hit2" } }, exp = { { 6.5, "exp" }, { 14, "exp2" } },
                         def = { { 440, "def" }, { math.huge, "def2" } } },
-              w = { sta = 1.0, sp = 0.82, hit = 9, hit2 = 4, shit = 4, def = 1.02, def2 = 0.72, armor = 0.08,
-                    exp = 7.5, exp2 = 3.5, agi = 0.7, block = 3.25, parry = 6.6, dodge = 6.0, crit = 6.3,
-                    haste = 3.0, str = 0.25, int = 0.2, bv = 0.1, dps = 2.5 },
+              w = { sta = 1.0, sp = 0.82, hit = 17.2, hit2 = 7.4, shit = 7.4, def = 1.02, def2 = 0.72, armor = 0.08,
+                    exp = 12.3, exp2 = 6.2, agi = 0.7, block = 3.25, parry = 6.6, dodge = 6.0, crit = 9.8,
+                    haste = 5.7, str = 0.25, int = 0.2, bv = 0.1, dps = 2.5 },
               pw = {
                   DEF = { sta = 1.0, def = 1.14, def2 = 0.9, armor = 0.09, agi = 0.85, block = 4.0, sp = 0.6,
-                          parry = 7.8, dodge = 7.2, str = 0.55, hit = 5, hit2 = 3.5, shit = 3.5, exp = 4.5,
-                          exp2 = 3, crit = 5.6, haste = 2.5, int = 0.2, bv = 0.15, dps = 1.5 },
-                  BAL = { sta = 1.0, sp = 0.82, hit = 9, hit2 = 4, shit = 4, def = 1.02, def2 = 0.72, armor = 0.08,
-                          exp = 7.5, exp2 = 3.5, agi = 0.7, block = 3.25, parry = 6.6, dodge = 6.0, crit = 6.3,
-                          haste = 3.0, str = 0.25, int = 0.2, bv = 0.1, dps = 2.5 },
-                  OFF = { sp = 0.86, hit = 9.5, hit2 = 7.5, shit = 7.5, exp = 9, exp2 = 7, crit = 11.9, sta = 0.8,
-                          haste = 6.5, str = 0.6, agi = 0.55, def = 0.6, def2 = 0.42, armor = 0.045, block = 2.0,
+                          parry = 7.8, dodge = 7.2, str = 0.55, hit = 12.6, hit2 = 5.4, shit = 5.4, exp = 9,
+                          exp2 = 4.5, crit = 7.2, haste = 4.2, int = 0.2, bv = 0.15, dps = 1.5 },
+                  BAL = { sta = 1.0, sp = 0.82, hit = 17.2, hit2 = 7.4, shit = 7.4, def = 1.02, def2 = 0.72, armor = 0.08,
+                          exp = 12.3, exp2 = 6.2, agi = 0.7, block = 3.25, parry = 6.6, dodge = 6.0, crit = 9.8,
+                          haste = 5.7, str = 0.25, int = 0.2, bv = 0.1, dps = 2.5 },
+                  OFF = { sp = 0.86, hit = 18.1, hit2 = 7.7, shit = 7.7, exp = 12.9, exp2 = 6.5, crit = 10.3, sta = 0.8,
+                          haste = 6.0, str = 0.6, agi = 0.55, def = 0.6, def2 = 0.42, armor = 0.045, block = 2.0,
                           parry = 3.6, dodge = 3.0, int = 0.2, bv = 0.08, dps = 3.5 },
               } },
             -- Twist: Waffenschaden > Treffer (8 %) > Expertise (6,5 %) > Zaubermacht > Stärke; Zweihandwaffe
             { id = "RET", name = "Vergeltung", tree = 3, src = "retribution-paladin-melee-dps", swing = { two = 0.15 },
               gear = { two = W_STR2 }, caps = { hit = 8 },
-              w = { dps = 7, hit = 14, exp = 12, sp = 1.0, str = 0.85, crit = 9, agi = 0.5, int = 0.4, ap = 0.45 } },
+              w = { dps = 6.3, hit = 32, exp = 24, crit = 17, haste = 16.6, wskill = 14, str = 1.08, sp = 0.86,
+                    agi = 0.86, int = 0.68, spen = 0.23, ap = 0.45 } },
             -- Shockadin: Waffen-DPS > Treffer > Zaubermacht > Krit > Expertise; Zweihand
             -- (BiS: The Unstoppable Force, Zaubermacht-Verzauberungen)
             { id = "SHOCK", name = "Vergeltung (Shockadin)", tree = 3, src = "retribution-paladin-melee-dps", swing = { two = 0.1 },
@@ -148,20 +149,20 @@ ns.CLASSES = {
             -- Fernkampfwaffe > Treffer > Krit > Bew. > AP; Nahkampfwaffe nur Werte-Träger
             { id = "BM", name = "Tierherrschaft", tree = 1, src = "beast-mastery-hunter-ranged-dps", swing = { ranged = 0.15 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
-              w = { rdps = 6, hit = 12, crit = 10, agi = 1, ap = 0.45, rap = 0.45, int = 0.3, dps = 0 } },
+              w = { rdps = 6, hit = 12, crit = 14, agi = 1, ap = 0.45, rap = 0.45, int = 0.3, dps = 0 } },
             -- wie Tierherrschaft, Int etwas über AP (Sorgfältiges Zielen)
             { id = "MM", name = "Treffsicherheit", tree = 2, src = "marksmanship-hunter-ranged-dps", swing = { ranged = 0.2 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
-              w = { rdps = 6, hit = 12, crit = 10, agi = 1, ap = 0.45, rap = 0.45, int = 0.5, dps = 0 } },
+              w = { rdps = 6, hit = 12, crit = 14, agi = 1, ap = 0.45, rap = 0.45, int = 0.5, dps = 0 } },
             -- Waffenschaden > Treffer > Krit > Bew. > AP, Int wichtig; Nahkampf möglich
             { id = "SV", name = "Überleben", tree = 3, src = "survival-hunter-melee-dps", swing = { ranged = 0.15 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
-              w = { rdps = 6, hit = 12, crit = 10, agi = 1, int = 0.6, ap = 0.45, rap = 0.45, dps = 2 } },
+              w = { rdps = 6, hit = 12, crit = 14, agi = 1, int = 0.6, ap = 0.45, rap = 0.45, dps = 2 } },
             -- Überleben im Nahkampf (eigene BiS-Liste): zwei Einhandwaffen (Sword of Zeal + Distracting
             -- Dagger), Nahkampf-DPS zählt, Fernkampfwaffe nur noch Werte-Träger
             { id = "SVM", name = "Überleben (Nahkampf)", tree = 3, src = "survival-hunter-melee-dps", swing = { one = 0.2 },
               gear = HUNTER_GEAR, caps = { hit = 8 },
-              w = { dps = 5, hit = 12, crit = 10, agi = 1, ap = 0.5, rap = 0.25, int = 0.5, rdps = 1.5, str = 0.3 } },
+              w = { dps = 5, hit = 12, crit = 14, agi = 1, ap = 0.5, rap = 0.25, int = 0.5, rdps = 1.5, str = 0.3 } },
         },
     },
     ROGUE = {
@@ -172,15 +173,15 @@ ns.CLASSES = {
             -- Treffer > Bew. > Waffe > Krit > Tempo; zwei Dolche
             { id = "ASSA", name = "Meucheln", tree = 1, src = "assassination-rogue-melee-dps", swing = { one = 0.2, fastOh = 30 },
               gear = { one = { DAGGER }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
-              w = { hit = 14, agi = 1, dps = 5, crit = 10, haste = 6, ap = 0.5, str = 0.5, rdps = 0.3 } },
+              w = { hit = 14, exp = 12, wskill = 10, agi = 1, dps = 5, crit = 14, haste = 6, ap = 0.5, str = 0.5, rdps = 0.3 } },
             -- Treffer > Bew. > Waffenschaden > Krit/Tempo; jede Waffenart, beidhändig
             { id = "COMBAT", name = "Kampf", tree = 2, src = "combat-rogue-melee-dps", swing = { one = 0.25, fastOh = 30 },
               gear = { one = { SWORD1, MACE1, FIST, DAGGER }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
-              w = { hit = 14, agi = 1, dps = 5, crit = 9, haste = 9, ap = 0.5, str = 0.5, rdps = 0.3 } },
+              w = { hit = 14, exp = 12, wskill = 10, agi = 1, dps = 5, crit = 13, haste = 9, ap = 0.5, str = 0.5, rdps = 0.3 } },
             -- Waffenschaden > Expertise > Treffer > Waffenkunde > Bew.; Krit niedrig
             { id = "SUB", name = "Täuschung", tree = 3, src = "subtlety-rogue-melee-dps", swing = { one = 0.2, fastOh = 30 },
               gear = { one = { DAGGER, SWORD1, MACE1, FIST }, oh = "dual", ranged = R_PHYS }, caps = { hit = 8 },
-              w = { dps = 6, exp = 13, hit = 12, wskill = 4, agi = 1, ap = 0.5, crit = 6, haste = 6,
+              w = { dps = 6, exp = 13, hit = 12, wskill = 10, agi = 1, ap = 0.5, crit = 8.5, haste = 6,
                     str = 0.4, sta = 0.3, rdps = 0.3 } },
         },
     },
@@ -192,14 +193,14 @@ ns.CLASSES = {
             -- Heilung > MP5 > Willenskraft > Int > Krit
             { id = "DISC", name = "Disziplin", tree = 1, caster = true, src = "discipline-priest-healer",
               gear = { two = { STAFF }, one = { MACE1, DAGGER }, oh = "hold", ranged = { WAND } },
-              w = { heal = 1, sp = 0.8, mp5 = 1.4, spi = 0.8, int = 0.7, scrit = 5, rdps = 0.3 } },
+              w = { heal = 1, sp = 1, mp5 = 1.4, spi = 0.8, int = 0.7, scrit = 5, rdps = 0.3 } },
             { id = "HOLY", name = "Heilig", tree = 2, caster = true, src = "holy-priest-healer",
               gear = { two = { STAFF }, one = { MACE1, DAGGER }, oh = "hold", ranged = { WAND } },
-              w = { heal = 1, sp = 0.8, mp5 = 1.4, spi = 0.8, int = 0.7, scrit = 4, rdps = 0.3 } },
+              w = { heal = 1, sp = 1, mp5 = 1.4, spi = 0.8, int = 0.7, scrit = 4, rdps = 0.3 } },
             -- Treffer (17 %) > Zaubermacht > Krit > Zauberdurchschlag > Willenskraft
             { id = "SHADOW", name = "Schatten", tree = 3, caster = true, src = "shadow-priest-ranged-dps",
               gear = { two = { STAFF }, one = { MACE1, DAGGER }, oh = "hold", ranged = { WAND } },
-              w = { shit = 14, sp = 1, scrit = 8, spen = 0.6, spi = 0.4, int = 0.3, haste = 5, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 8, spen = 1.0, spi = 0.4, int = 0.3, haste = 5, rdps = 0.5 } },
         },
     },
     SHAMAN = {
@@ -210,7 +211,7 @@ ns.CLASSES = {
             -- Zaubermacht > Treffer (17 %) > Krit > Int > MP5; Einhand + Schild oder Nebenhand (BiS: Witchblade + Therazane's Touch), Stab
             { id = "ELE", name = "Elementar", tree = 1, caster = true, src = "elemental-shaman-ranged-dps",
               gear = { one = { MACE1, AXE1, FIST, DAGGER }, oh = "shield,hold", two = { STAFF } },
-              w = { sp = 1, shit = 13, scrit = 9, int = 0.5, mp5 = 0.45, haste = 5 } },
+              w = { sp = 1, shit = 13, scrit = 9, spen = 1.0, int = 0.5, mp5 = 0.45, haste = 5 } },
             -- Waffenschaden > Treffer > Expertise > Krit > Stärke > Int; langsame Zweihandwaffe
             { id = "ENH", name = "Verstärkung", tree = 2, src = "enhancement-shaman-melee-dps", swing = { two = 0.2 },
               gear = { two = { AXE2, MACE2 } }, caps = { hit = 8 },
@@ -218,7 +219,7 @@ ns.CLASSES = {
             -- Heilung > Krit > Int > Willenskraft > MP5; Einhand + Schild oder Nebenhand (BiS: Gift of the Elven Magi + Penelope's Rose), Stab
             { id = "RESTO", name = "Wiederherstellung", tree = 3, caster = true, src = "restoration-shaman-healer",
               gear = { one = { MACE1, AXE1, FIST, DAGGER }, oh = "shield,hold", two = { STAFF } },
-              w = { heal = 1, sp = 0.8, scrit = 11, int = 0.8, spi = 0.6, mp5 = 0.5 } },
+              w = { heal = 1, sp = 1, scrit = 11, int = 0.8, spi = 0.6, mp5 = 0.5 } },
         },
     },
     MAGE = {
@@ -229,13 +230,13 @@ ns.CLASSES = {
             -- alle Magier: Treffer (17 %) > Zaubermacht > Krit > Int > MP5 > Willenskraft
             { id = "ARCANE", name = "Arkan", tree = 1, caster = true, src = "arcane-mage-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, scrit = 9, int = 0.5, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 9, spen = 1.0, int = 0.5, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
             { id = "FIRE", name = "Feuer", tree = 2, caster = true, src = "fire-mage-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, scrit = 10, int = 0.45, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 10, spen = 1.0, int = 0.45, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
             { id = "FROST", name = "Frost", tree = 3, caster = true, src = "frost-mage-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, scrit = 9, int = 0.45, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 9, spen = 1.0, int = 0.45, mp5 = 0.4, spi = 0.25, haste = 6, rdps = 0.5 } },
         },
     },
     WARLOCK = {
@@ -246,14 +247,14 @@ ns.CLASSES = {
             -- Treffer > Zaubermacht > Krit > Tempo > Int
             { id = "AFFLI", name = "Gebrechen", tree = 1, caster = true, src = "affliction-warlock-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, scrit = 8, haste = 7, int = 0.4, sta = 0.3, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 8, haste = 7, spen = 1.0, int = 0.2, sta = 0.1, rdps = 0.5 } },
             { id = "DEMO", name = "Dämonologie", tree = 2, caster = true, src = "demonology-warlock-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, scrit = 8, haste = 7, int = 0.4, sta = 0.3, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, scrit = 8, haste = 7, spen = 1.0, int = 0.2, sta = 0.1, rdps = 0.5 } },
             -- Treffer > Zaubermacht > Tempo > Krit > Int
             { id = "DESTRO", name = "Zerstörung", tree = 3, caster = true, src = "destruction-warlock-ranged-dps",
               gear = CASTER_GEAR,
-              w = { shit = 14, sp = 1, haste = 8, scrit = 7, int = 0.4, sta = 0.3, rdps = 0.5 } },
+              w = { shit = 14, sp = 1, haste = 8, scrit = 7, spen = 1.0, int = 0.2, sta = 0.1, rdps = 0.5 } },
         },
     },
     DRUID = {
@@ -264,12 +265,12 @@ ns.CLASSES = {
             -- Treffer (17 %) > Krit > Zaubermacht > Int
             { id = "BALANCE", name = "Gleichgewicht", tree = 1, caster = true, src = "balance-druid-ranged-dps",
               gear = { two = { STAFF }, one = { MACE1, DAGGER }, oh = "hold" },
-              w = { shit = 14, scrit = 11, sp = 1, int = 0.6, mp5 = 0.4 } },
+              w = { shit = 14, scrit = 11, sp = 1, spen = 1.0, int = 0.6, mp5 = 0.4 } },
             -- Waffen-DPS > Expertise > Treffer > Bew./Stärke (Krit/AP etwa gleich); in Gestalt zählen nur
             -- Grund-DPS und Werte der Waffe, darum Zweihand (Stab/Streitkolben) mit Werten
             { id = "CAT", name = "Wilder Kampf (Katze)", tree = 2, src = "feral-druid-melee-dps-and-tank",
               gear = { two = { STAFF, MACE2 } }, caps = { hit = 8 },
-              w = { dps = 4, exp = 13, hit = 12, agi = 1, str = 0.85, crit = 10, ap = 0.5 } },
+              w = { dps = 4, exp = 13, hit = 12, agi = 1, str = 0.85, crit = 14, ap = 0.5 } },
             -- Rüstung > Verteidigung > Ausdauer > Bew. > Ausweichen
             { id = "BEAR", name = "Wilder Kampf (Bär)", tree = 2, tank = true, src = "feral-druid-melee-dps-and-tank",
               gear = { two = { STAFF, MACE2 } }, caps = { def = 440 },
@@ -277,7 +278,7 @@ ns.CLASSES = {
             -- Heilung > Int > Willenskraft > MP5 > Krit
             { id = "RESTO", name = "Wiederherstellung", tree = 3, caster = true, src = "restoration-druid-healer",
               gear = { two = { STAFF }, one = { MACE1, DAGGER }, oh = "hold" },
-              w = { heal = 1, sp = 0.8, int = 0.85, spi = 0.9, mp5 = 0.7, scrit = 5 } },
+              w = { heal = 1, sp = 1, int = 0.85, spi = 0.9, mp5 = 0.7, scrit = 5 } },
         },
     },
 }
@@ -343,7 +344,7 @@ ns.STAT_PATTERNS = {
     { "HIT_SPELL", "shit" }, { "SPELL_HIT", "shit" },
     { "CRIT_SPELL", "scrit" }, { "SPELL_CRIT", "scrit" },
     { "SPELL_PENETRATION", "spen" },
-    { "SPELL_DAMAGE", "sp" }, { "SPELL_POWER", "sp" },
+    { "SPELL_DAMAGE", "sd" }, { "SPELL_POWER", "sp" }, -- DAMAGE_DONE: nur Schaden (Heil-Items melden ihn getrennt)
     { "RANGED_ATTACK_POWER", "rap" }, { "ATTACK_POWER", "ap" },
     { "MANA_REGENERATION", "mp5" }, { "POWER_REGEN0", "mp5" },
     { "DEFENSE", "def" }, { "DODGE", "dodge" }, { "PARRY", "parry" },
@@ -709,6 +710,9 @@ end
 -- Letzter Schritt beim Bauen der Gewichte: Waffenfertigkeit je Waffenart, Tempo je Hand
 function ns.FinishWeights(w, spec)
     ns.ExpandWeaponSkill(w, spec)
+    -- Zauberschaden (Schadensanteil von Heil-Items, reine Schadens-Items): wie Zaubermacht, außer bei
+    -- Heilern; der Client meldet ihn bei Heil-Items getrennt von der Heilung (ingame geprüft)
+    if w.sd == nil then w.sd = ((w.heal or 0) > 0) and 0 or (w.sp or 0) end
     local sw = spec and spec.swing
     if sw then
         if sw.one then w.swing_one = sw.one * (w.dps or 0) end

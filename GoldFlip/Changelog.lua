@@ -3,6 +3,21 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.31.0", items = {
+        "Stat-Gewichte überarbeitet nach den WoW-Forever-Guides von Wowhead und den BiS-Listen von wowtbc.gg "
+            .. "(alle 31 Specs nachgerechnet).",
+        "Krit zählt für physische DPS (Jäger, Schurken, Krieger, Katze) rund 40 % mehr.",
+        "Zauberdurchschlag zählt jetzt für Magier, Hexer, Elementar, Eule und Schatten (wie Zaubermacht).",
+        "Schutz-Paladin: Treffer, Expertise, Krit und Tempo nach den Wowhead-Umrechnungen "
+            .. "(1 % Treffer = 21 Zaubermacht), in allen drei Spielweisen.",
+        "Schutz-Krieger: Treffer und Expertise zählen deutlich mehr (Bedrohung). Vergelter: komplette "
+            .. "Wowhead-Umrechnung.",
+        "Waffenfertigkeit zählt für Krieger, Vergelter und Schurken; Meucheln und Kampf werten jetzt Expertise.",
+        "Hexer: Ausdauer und Intelligenz zählen weniger.",
+        "Heiler: Bei Heil-Items zählt nur noch die Heilung, nicht der zusätzliche Schadensanteil. "
+            .. "\"Schaden und Heilung\" zählt voll wie Heilung.",
+        "Die Änderungen jeder Version stehen jetzt auch in WowUp beim Update.",
+    } },
     { version = "1.30.3", items = {
         "Upgrades: Procs mit dem Text \"Trefferchance: ... 75 Punkt(e) Schaden\" (z. B. Hanzo-Schwert) werden jetzt "
             .. "erkannt und eingerechnet.",
