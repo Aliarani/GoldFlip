@@ -80,7 +80,7 @@ curl http://127.0.0.1:8765/api/v1/realms/current/finance/periods/7d
 ```lua
 local api = GoldFlipAPI and GoldFlipAPI.v1
 if api then
-    print(api.Version())                 -- "1.30.1"
+    print(api.Version())                 -- "1.30.2"
     for _, name in ipairs(api.Sections()) do print(name) end
     local deals = api.Get("deals")       -- gleiche Struktur wie im Export
     print(#deals.snipes .. " Snipes")

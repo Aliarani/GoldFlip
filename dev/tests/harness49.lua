@@ -72,4 +72,14 @@ ns.Market.RefreshCoverage(F.coverage)
 assert(F.coverage.badge.label.text == "X" and F.coverage.hintH.text:find("zu wenig Daten"), "rotes X")
 F.coverage.badge.scripts.OnEnter(F.coverage.badge)
 for _, c in ipairs(F.coverage.cells) do if c.h == 16 then c.scripts.OnEnter(c) break end end
+-- Umschalten auf die Übersicht blendet Abdeckung und Diagramme aus
+local V = F.finCtl.views
+assert(V[1].viewId == "OVERVIEW")
+V[1].scripts.OnClick(V[1])
+assert(not F.coverage.shown and not F.hourChart.shown and not F.dayChart.shown, "Rhythmus-Teile hinter der Übersicht")
+-- auch aus der Diagramm-Ansicht des Rhythmus heraus
+d.finance.coverage = false
+V[4].scripts.OnClick(V[4]); assert(F.hourChart.shown)
+V[1].scripts.OnClick(V[1])
+assert(not F.hourChart.shown and not F.dayChart.shown and not F.empty.shown, "Diagramme ausgeblendet")
 print("ALLE RHYTHMUS-FORTSCHRITT-TESTS OK")

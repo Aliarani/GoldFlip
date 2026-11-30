@@ -3,6 +3,10 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.30.2", items = {
+        "Finanzen: Beim Umschalten vom Rhythmus auf die Übersicht blieben Scan-Abdeckung bzw. Diagramme "
+            .. "dahinter sichtbar. Behoben.",
+    } },
     { version = "1.30.1", items = {
         "Rhythmus schneller: Nach 2 Tagen mit Scans zu 2 Uhrzeiten erscheint eine erste Tendenz (orange "
             .. "markiert), ab 3 Tagen ist sie geprüft und wird mit jedem Tag genauer.",
