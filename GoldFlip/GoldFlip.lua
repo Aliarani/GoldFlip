@@ -1672,6 +1672,9 @@ local function FinishScanBody(partial)
     end
     RefreshUI()
     db.lastScanInfo = { t = time(), kind = rep and "Komplett-Scan" or "Scan", state = msg }
+    if Market.FireCallbacks then
+        Market.FireCallbacks("SCAN_FINISHED", mode == "UPGRADE" and "upgrade" or "market", rep and "replicate" or "browse")
+    end
     if missing > 0 then
         C_Timer.After(2, function() RetryPending(1, mode) end)
     end
@@ -2132,9 +2135,25 @@ local function CreateSettings(parent)
     EndCard()
 
     Card("Vendor-Flips")
-    Slider({ label = "Mindestgewinn pro Stück", steps = { 0, 1, 5, 10, 25, 50, 1 * SV, 2 * SV, 5 * SV, 10 * SV, 25 * SV, 50 * SV, 1 * G },
-        get = function() return s.minVendorProfit end, set = function(v) s.minVendorProfit = v end, fmt = MoneyFmt("jeder Gewinn"),
-        desc = "Abstand zwischen AH-Preis und dem, was der Händler zahlt." }, "minVendorProfit", "MARKET")
+    do
+        -- feine Stufen: 1-99 Kupfer, dann 1-99 Silber, dann 1-100 Gold (Pfeile/Mausrad für Einzelschritte)
+        local steps = { 0 }
+        for c = 1, 99 do steps[#steps + 1] = c end
+        for sv = 1, 99 do steps[#steps + 1] = sv * SV end
+        for g = 1, 100 do steps[#steps + 1] = g * G end
+        Slider({ label = "Vendor-Flips anzeigen ab", steps = steps,
+            get = function() return s.minVendorProfit end, set = function(v) s.minVendorProfit = v end,
+            fmt = function(v)
+                if v <= 0 then return "jeder Gewinn" end
+                if v >= G then return string.format("%d g", math.floor(v / G)) end
+                if v >= SV then return string.format("%d s", math.floor(v / SV)) end
+                return string.format("%d c", v)
+            end,
+            majorTick = function(v) return v == 0 or v == SV or v == G or v == 10 * G or v == 100 * G end,
+            desc = "Mindestgewinn pro Stück: Abstand zwischen AH-Preis und dem, was der Händler zahlt. "
+                .. "Schritte: 1-99 Kupfer, 1-99 Silber, dann Gold. Mit - und + oder dem Mausrad genau einstellen." },
+            "minVendorProfit", "MARKET")
+    end
     EndCard()
 
     Card("Geld")
@@ -6997,7 +7016,114 @@ function Market.WriteExport()
     return true
 end
 
--- Schnittstelle für andere Addons: GoldFlipAPI.v1.Get("deals") usw.
+-- Schnittstelle für andere Addons: GoldFlipAPI.v1.Get("deals"), GetPrice(itemID) usw.
+-- Gezielte Abfragen je Item (wie Auctionator.API.v1): item = Item-ID, Item-Link oder GoldFlip-Schlüssel
+-- ("ID:Stufe:Suffix:0"). Alle Werte in Kupfer. Ohne Daten liefern die Abfragen nil.
+local A = { cb = {} } -- eine Tabelle statt vieler Datei-Locals (Lua-Grenze 200)
+function Market.FireCallbacks(event, ...)
+    for _, fn in ipairs(A.cb) do pcall(fn, event, ...) end
+end
+function A.ApiItem(item)
+    local id, key
+    if type(item) == "string" then
+        if string.match(item, "^%d+:") then
+            id, key = tonumber(string.match(item, "^(%d+)")), item
+        else
+            id = tonumber(string.match(item, "item:(%d+)")) or tonumber(item)
+        end
+    else
+        id = tonumber(item)
+    end
+    if not key and id and db then key = Market.Index().byID[id] end
+    return id, key
+end
+function A.ApiPrice(item)
+    if not db then return nil end
+    local id, key = A.ApiItem(item)
+    if not key then return nil end
+    local m = Market.Index().byKey[key]
+    local h = db.history[key]
+    local _, rate = SellTime(key, m and m.qty or 0)
+    return { itemID = id or tonumber(string.match(key, "^(%d+)")), key = key, price = m and m.price or nil,
+             quantity = m and m.qty or nil, live = m and m.live or false,
+             median = (h and #h > 0) and Median(h) or nil, samples = h and #h or 0, salesPerDay = rate }
+end
+function A.ApiDeal(item)
+    if not db then return nil end
+    local id, key = A.ApiItem(item)
+    if not id then return nil end
+    local out
+    for kind, list in pairs({ snipe = deals.SNIPE, vendor = deals.VENDOR, upgrade = deals.UPGRADE }) do
+        for _, d in ipairs(list) do
+            if d.itemID == id and (not key or not d.key or d.key == key or kind == "upgrade") then
+                out = out or {}
+                out[kind] = { price = d.price, target = d.target, profit = d.profit, quantity = d.qty, key = d.key,
+                              gainPct = d.pct, top = d.top or nil, unsure = d.unsure or nil }
+                break
+            end
+        end
+    end
+    return out
+end
+function A.ApiSell(item, unitCost)
+    local p = A.ApiPrice(item)
+    if not p then return nil end
+    local s = db.settings
+    local base = p.median or p.price
+    if not base then return nil end
+    local price, reason, note
+    if p.price and p.price >= base * 0.9 then
+        price, reason, note = math.max(1, p.price - 1), "undercut", "Knapp unter dem günstigsten Angebot."
+    elseif p.price then
+        price, reason, note = base, "marketLow", "Der Markt ist gerade billig. Zum üblichen Preis einstellen oder abwarten."
+    else
+        price, reason, note = base, "median", "Üblicher Preis aus deinen Scans."
+    end
+    local _, _, _, vendor = GetInfo(p.itemID or 0)
+    local dep = p.itemID and Deposit(p.itemID, vendor) or 0
+    if type(unitCost) == "number" then
+        local floor = (unitCost + dep) / (1 - s.ahCut)
+        if price < floor then
+            price, reason, note = math.ceil(floor), "floor", "Darunter wäre es Verlust. Zum Mindestpreis einstellen."
+        end
+    end
+    local r = { price = price, reason = reason, note = note, deposit = dep, ahCut = s.ahCut,
+                salesPerDay = p.salesPerDay }
+    if type(unitCost) == "number" then r.profit = price * (1 - s.ahCut) - dep - unitCost end
+    local prof = ns.L.SeasonProfile(db, p.key)
+    if prof and (prof.sellHour or prof.sellDay) then
+        r.bestTime, r.bestPct = ns.L.TimeLabel(prof.sellDay, prof.sellHour), prof.sellPct
+    end
+    return r
+end
+function A.ApiRhythm(item)
+    if not db then return nil end
+    local _, key = A.ApiItem(item)
+    local p = key and ns.L.SeasonProfile(db, key)
+    if not p or not (p.hourEffect or p.dayEffect) then return nil end
+    return { cheapAt = ns.L.TimeLabel(p.buyDay, p.buyHour), cheapPct = p.buyPct,
+             expensiveAt = ns.L.TimeLabel(p.sellDay, p.sellHour), expensivePct = p.sellPct,
+             spreadPct = p.spread, nowPct = p.nowPct, preliminary = p.preliminary and true or false,
+             hourDays = p.hourDays, weekdayWeeks = p.dayWeeks, averagePrice = p.avgPrice }
+end
+function A.ApiUpgrade(link)
+    if type(link) ~= "string" or not db then return nil end
+    local ok, ctx = pcall(UpgradeContext)
+    if not ok or type(ctx) ~= "table" then return nil end
+    local stats = StatsOfLink(link)
+    local _, _, _, loc = C_Item.GetItemInfoInstant(link)
+    if not stats or not loc or loc == "" or not ns.EQUIP_SLOTS[loc] then return nil end
+    local score = Score(stats, ctx.w, loc)
+    local eq, slot = EquippedScore(loc, ctx.w, ctx, tonumber(string.match(link, "item:(%d+)")), stats)
+    local r = { score = score, equipped = eq, slot = slot, class = db.upgrade.class, spec = db.upgrade.spec,
+                profile = db.upgrade.profile }
+    if eq then
+        r.gain = score - eq
+        r.gainPct = eq > 0 and (score - eq) / eq * 100 or nil
+    end
+    return r
+end
+
 GoldFlipAPI = {
     v1 = {
         Version = function() return Market.CurrentVersion and Market.CurrentVersion() end,
@@ -7009,6 +7135,29 @@ GoldFlipAPI = {
         end,
         Get = function(name) return Market.BuildSection(name) end,
         Meta = function() return db and Meta() or nil end,
+        -- Preis aus deinen Scans: price (günstigstes Angebot), quantity, median, samples, salesPerDay
+        GetPrice = A.ApiPrice,
+        -- aktueller Deal: { snipe = {...}, vendor = {...}, upgrade = {...} } (nur was zutrifft)
+        GetDeal = A.ApiDeal,
+        -- Preisvorschlag zum Einstellen; unitCost (Einkaufspreis) optional für Mindestpreis und Gewinn
+        GetSellSuggestion = A.ApiSell,
+        -- günstigste/teuerste Zeit, falls ein Rhythmus erkannt ist
+        GetRhythm = A.ApiRhythm,
+        -- Wertung eines Items für die Auswahl im Upgrades-Tab (Klasse/Spec/Spielweise)
+        GetUpgrade = A.ApiUpgrade,
+        -- fn(event, ...) bei "SCAN_FINISHED" ("market" oder "upgrade", "browse" oder "replicate")
+        RegisterCallback = function(fn)
+            if type(fn) ~= "function" then return false end
+            for _, f in ipairs(A.cb) do if f == fn then return true end end
+            A.cb[#A.cb + 1] = fn
+            return true
+        end,
+        UnregisterCallback = function(fn)
+            for i, f in ipairs(A.cb) do
+                if f == fn then table.remove(A.cb, i) return true end
+            end
+            return false
+        end,
     },
 }
 end

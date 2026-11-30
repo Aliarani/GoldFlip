@@ -188,11 +188,11 @@ assert(n == 14, "14 Regler erwartet, bekam " .. n)
 -- Regler spiegeln Einstellungen
 assert(S["Mindestgewinn"].valueText.text == "1 g" and S["Rabatt zum üblichen Preis"].valueText.text == "mind. 30 %")
 assert(S["Höchstpreis (× Händlerpreis)"].valueText.text == "2 x" and S["Großer-Deal-Meldung ab"].valueText.text == "5 g")
-print("Wertanzeige:", S["Preisgrenze"].valueText.text, "|", S["Mindestgewinn pro Stück"].valueText.text)
+print("Wertanzeige:", S["Preisgrenze"].valueText.text, "|", S["Vendor-Flips anzeigen ab"].valueText.text)
 assert(S["Preisgrenze"].valueText.text == "keine")
 
 -- Live-Filter: Vendor-Mindestgewinn auf 30s -> nur noch Item 400 (50s)
-S["Mindestgewinn pro Stück"]:SetActual(2500); run(1)
+S["Vendor-Flips anzeigen ab"]:SetActual(2500); run(1)
 assert(d.settings.minVendorProfit == 2500)
 T[2].scripts.OnClick(T[2]); v = visible(); assert(#v == 1 and v[1].itemID == 400, "Live-Filter Vendor")
 assert(sounds == soundsAfterScan, "Regler dürfen keinen Alarm auslösen")
@@ -246,7 +246,7 @@ local SF = GoldFlipSettingsFrame
 for _, b in ipairs(SF.navs) do b.scripts.OnClick(b); assert(SF.current.id == b.pageId and b.active) end
 SF.navs[1].scripts.OnClick(SF.navs[1])
 -- Seite zurücksetzen
-S["Mindestgewinn pro Stück"]:SetActual(5000)
+S["Vendor-Flips anzeigen ab"]:SetActual(5000)
 SF.pageReset.scripts.OnClick(SF.pageReset)
 assert(d.settings.minVendorProfit == 100, "Seite zurückgesetzt")
 

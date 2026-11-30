@@ -69,6 +69,44 @@ Nach zwei solchen Tagen gibt es erste Tendenzen, ab drei Tagen geprüfte Muster.
 - Stat-Gewichte sind Schätzungen nach Guides und Simulationen. Set-Boni und die meisten
   Benutzen-Effekte von Schmuckstücken werden noch nicht bewertet.
 
+## Für andere Addons: `GoldFlipAPI.v1`
+
+GoldFlip stellt seine Daten anderen Addons und Makros live zur Verfügung, ohne Server und ohne Datei.
+`item` ist eine Item-ID, ein Item-Link oder ein GoldFlip-Schlüssel (`"ID:Stufe:Suffix:0"`). Alle Beträge
+in Kupfer. Ohne Daten liefern die Abfragen `nil`.
+
+```lua
+local api = GoldFlipAPI and GoldFlipAPI.v1
+
+api.GetPrice(item)
+-- { itemID, key, price, quantity, live, median, samples, salesPerDay }
+
+api.GetDeal(item)
+-- { snipe = {...}, vendor = {...}, upgrade = {...} }, je mit price, target, profit, quantity (nur was zutrifft)
+
+api.GetSellSuggestion(item, unitCost)   -- unitCost (Einkaufspreis) ist optional
+-- { price, reason ("undercut" | "marketLow" | "median" | "floor"), note, deposit, ahCut,
+--   salesPerDay, profit, bestTime, bestPct }
+
+api.GetRhythm(item)
+-- { cheapAt, cheapPct, expensiveAt, expensivePct, spreadPct, nowPct, preliminary, hourDays, weekdayWeeks }
+
+api.GetUpgrade(itemLink)
+-- { score, equipped, gain, gainPct, slot, class, spec, profile } für die Auswahl im Upgrades-Tab
+
+api.RegisterCallback(function(event, mode, kind)
+  -- event "SCAN_FINISHED", mode "market" | "upgrade", kind "browse" | "replicate"
+end)
+api.UnregisterCallback(fn)
+
+-- ganze Bereiche wie im Export:
+api.Sections()   -- { "character", "deals", "finance", ... }
+api.Get("deals")
+api.Version(); api.Meta()
+```
+
+Beispiel als Makro: `/run local p = GoldFlipAPI.v1.GetPrice(12359) print(p and p.median)`
+
 ## Entwicklung
 
 Tests laufen gegen WoW-Stubs mit einem beliebigen Lua 5.1 bis 5.4:

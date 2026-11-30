@@ -529,13 +529,15 @@ function T.StepSlider(parent, o)
     fill:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.85)
     fill:SetPoint("LEFT", 0, 0)
     fill:SetHeight(4)
-    -- kleine Markierungen für jede Stufe
+    -- kleine Markierungen für jede Stufe; bei sehr vielen Stufen nur die, die o.majorTick wünscht
     local ticks = {}
     for i = 1, n do
+      if n <= 40 or (o.majorTick and o.majorTick(steps[i])) then
         local t = s:CreateTexture(nil, "ARTWORK")
         t:SetColorTexture(C.muted[1], C.muted[2], C.muted[3], 0.6)
         t:SetSize(1, 8)
         ticks[i] = t
+      end
     end
     local thumb = s:CreateTexture(nil, "OVERLAY")
     thumb:SetColorTexture(C.text[1], C.text[2], C.text[3], 1)
@@ -556,7 +558,7 @@ function T.StepSlider(parent, o)
         local w = s:GetWidth() or 0
         local frac = n > 1 and (i - 1) / (n - 1) or 0
         fill:SetWidth(math.max(1, w * frac))
-        for k, t in ipairs(ticks) do
+        for k, t in pairs(ticks) do
             t:ClearAllPoints()
             t:SetPoint("CENTER", s, "LEFT", n > 1 and w * (k - 1) / (n - 1) or 0, 0)
         end

@@ -34,7 +34,7 @@ assert(d.log["VENDOR|400:0:0:0"].name == "Langsames Item", "Name nach Nachladen 
 -- Regler bewegen erzeugt keine neuen Sichtungen
 F.gearBtn.scripts.OnClick(F.gearBtn)
 local S = {} for _, f in ipairs(allFrames) do if rawget(f, "opts") then S[f.opts.label] = f end end
-S["Mindestgewinn pro Stück"].slider:SetValue(5); run(1); S["Mindestgewinn pro Stück"].slider:SetValue(1); run(1)
+S["Vendor-Flips anzeigen ab"].slider:SetValue(5); run(1); S["Vendor-Flips anzeigen ab"].slider:SetValue(1); run(1)
 assert(d.log["VENDOR|200:0:0:0"].seen == 1, "Regler zählen nicht als Sichtung")
 
 -- Nächster Scan: gleicher Deal nochmal, Arkanit noch billiger

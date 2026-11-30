@@ -188,12 +188,18 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 - Kontrollraster in den Tabs Upgrades, Snipes und Vendor. Knopfbreiten richten sich nach dem
   Inhalt (`RefreshCatControls`).
 - Einstellungen in Seiten und Karten. Schalter werden in `f:Sync` synchronisiert.
+- `T.StepSlider` mit mehr als 40 Stufen zeichnet nur Markierungen, die `o.majorTick(wert)` wünscht
+  (Regler „Vendor-Flips anzeigen ab“: 299 Stufen Kupfer/Silber/Gold).
 
 ### GoldFlip.lua – Export
 - `Market.WriteExport` schreibt `GoldFlipExport` mit diesen Abschnitten:
   - `market`, `deals`, `rhythm`, `velocity`, `ledger`
   - `finance`, `log`, `character`, `recipes`, `settings`
 - Das Format ist `schema: 1`. `GoldFlipAPI.v1` bietet `Version`, `Sections`, `Get` und `Meta`.
+- **Gezielte Abfragen (ab 1.33):** `GoldFlipAPI.v1.GetPrice/GetDeal/GetSellSuggestion/GetRhythm/GetUpgrade(item)`
+  und `RegisterCallback/UnregisterCallback` (Ereignis `SCAN_FINISHED` aus `FinishScanBody` über
+  `Market.FireCallbacks`). Die Funktionen liegen in der Tabelle `A` im Export-Block (eine Tabelle statt
+  vieler Locals: die Dateiebene steht bei 190 von 200). Doku in der README.
 - Befehle: `/gf export` startet den Export, `/gf minimap` holt den Minimap-Knopf zurück,
   `/gf daten` gibt Diagnosedaten aus.
 
@@ -258,7 +264,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..55`.
+  Run-Skripten erweitern; dort steht jeweils `4..56`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

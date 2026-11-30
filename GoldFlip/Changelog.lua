@@ -3,6 +3,12 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.33.0", items = {
+        "Vendor-Flips: neuer Regler \"Vendor-Flips anzeigen ab\" (Einstellungen > Flips) mit feinen Schritten: "
+            .. "1-99 Kupfer, 1-99 Silber, dann Gold. Mit - und + oder dem Mausrad genau einstellen.",
+        "Schnittstelle für andere Addons erweitert: GoldFlipAPI.v1.GetPrice, GetDeal, GetSellSuggestion, "
+            .. "GetRhythm und GetUpgrade liefern gezielt Werte für ein Item, RegisterCallback meldet fertige Scans.",
+    } },
     { version = "1.32.0", items = {
         "Upgrades erkennen jetzt selbst, ob du levelst oder im Endgame bist: GoldFlip merkt sich die Stufe der "
             .. "Gegner, gegen die du kämpfst, und rechnet danach, bis wohin Treffer und Verteidigung voll zählen.",
