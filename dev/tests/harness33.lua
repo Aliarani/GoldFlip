@@ -106,21 +106,24 @@ assert(row and row.value.text:find("%?"), "Fragezeichen bei unsicherem Tausch: "
 -- Tooltip ohne Fehler
 for _, r in ipairs(GoldFlipFrame.rows) do if r.shown and type(rawget(r, "deal")) == "table" then r.scripts.OnEnter(r) end end
 
--- Verteidigung über 440: zählt kaum noch
+-- Verteidigung über 440: zählt kaum noch (Ziel gegen Bosse; unter Stufe 60 wäre automatisch "gleichstufig")
+local fkey = (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+d.fights = { [fkey] = { n = 20, c = { [3] = 20 } } } -- nur Kämpfe gegen Bosse (+3): auf Stufe 54 liegt das Ziel bei 410 (auf 60: 440)
 local helmBefore = I[1108].score
-player.def = 445
+player.def = 415
 fire("PLAYER_EQUIPMENT_CHANGED"); run(2)
 I = ids()
 print("Helm über 440:", I[1108] and I[1108].score, helmBefore)
-assert(I[1108] and math.abs(I[1108].score - helmBefore * 0.72 / 1.02) < 0.01, "über 440 zählt Verteidigung weniger (Guide: 'Defense after 440')")
-assert(I[1108].capNotes and I[1108].capNotes[1].cur == 445 and I[1108].capNotes[1].useful == 0)
+assert(I[1108] and math.abs(I[1108].score - helmBefore * 0.72 / 1.02) < 0.01, "über dem Ziel zählt Verteidigung weniger (Guide: 'Defense after 440')")
+assert(I[1108].capNotes and I[1108].capNotes[1].cur == 415 and I[1108].capNotes[1].useful == 0)
 -- knapp unter dem Ziel: nur der fehlende Rest zählt
-player.def = 430
+player.def = 400
 fire("PLAYER_EQUIPMENT_CHANGED"); run(2)
 I = ids()
 local n = I[1108].capNotes[1]
 print("Helm bei 430 Verteidigung:", n.cand, "->", n.useful, string.format("%.1f", I[1108].score))
-assert(n.useful == 10 and math.abs(I[1108].score - (10 * 1.02 + 10 * 0.72)) < 0.01, "10 voll, 10 nach 440")
+assert(n.useful == 10 and math.abs(I[1108].score - (10 * 1.02 + 10 * 0.72)) < 0.01, "10 voll, 10 nach dem Ziel")
+d.fights = nil
 -- Profile: Offensiv nimmt die Offensiv-Liste (Zaubermacht vorn), Defensiv die Defensiv-Liste
 local function profScore(p) d.upgrade.profile = p; fire("PLAYER_EQUIPMENT_CHANGED"); run(2); return ids() end
 local off = profScore("OFF"); local def = profScore("DEF"); profScore("BAL")

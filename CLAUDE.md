@@ -121,6 +121,16 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   `Market.FetchRealStats` holt die echten Werte im Hintergrund per Auktionssuche nach. Die
   Fußzeile zeigt dazu „Zufallswerte prüfen: x von y“. Ingame verifiziert (29.11.2026):
   Nach einem Komplett-Scan erscheinen echte Werte statt „geschätzt“.
+- **Leveln / Endgame (ab 1.32, automatisch):** `Market.RecordFight` (eigener Frame, Ereignisse
+  `PLAYER_REGEN_DISABLED` und `PLAYER_TARGET_CHANGED` im Kampf) zählt jeden Gegner einmal (GUID) als
+  Stufenabstand -3 bis +3 (`UnitLevel` -1 oder `worldboss` = +3; Spieler und Freunde nicht) in
+  `db.fights[Name-Realm] = { n, c = { [diff] = Gewicht } }`, ältere Kämpfe verblassen (×0,98 je Kampf).
+  `Market.FightProfile(level, own)` liefert ab 12 Kämpfen die gewichteten Ziele (`ns.FightCaps`), sonst
+  Stufe 60 = Bosse, darunter gleichstufig. `ns.TargetCaps(diff, level)`: Nahkampf 4,4–5 / 5,5 / 6 / 8 %,
+  Zauber 1–4 / 6 / 11 / 17 %, Verteidigung 5 × (Stufe + diff) + 125. `ns.TiersFor` rechnet die Stufen der
+  Specs (Grundwerte gegen Bosse auf 60: 8, 17, 6,5, 14, 440) darauf um; `UpgradeContext` legt `ctx.tiers`
+  und `ctx.fight` ab. Anzeige rechts neben der Spielweise (`upCtl.target`), keine Auswahl. Expertise wird
+  nicht ausgelesen, ihre Stufen greifen daher weiterhin nicht.
 - **Caps:** Die Caps werden mit den echten Charakterwerten verrechnet
   (`GetHitModifier`, `UnitDefense`):
   - Treffer 8 %, Verteidigung 440 bei Schutz-Paladin.
@@ -248,7 +258,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..54`.
+  Run-Skripten erweitern; dort steht jeweils `4..55`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

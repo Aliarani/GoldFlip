@@ -1170,7 +1170,7 @@ local function EvaluateUpgrade(e, ctx)
         end
         -- Obergrenzen mit deinen aktuellen Werten: was über das Ziel hinausgeht, zählt kaum
         if ctx.capCur and repl then
-            local tiers = ns.Tiers(ctx.spec)
+            local tiers = ctx.tiers or ns.Tiers(ctx.spec)
             for k, cur in pairs(ctx.capCur) do
                 local list, wk = tiers[k], ctx.w[k] or 0
                 local candV = stats[k] or 0
@@ -1185,6 +1185,7 @@ local function EvaluateUpgrade(e, ctx)
                     score = score - candV * wk + ns.TierValue(list, ctx.w, base, candV)
                     eqScore = eqScore - replV * wk + ns.TierValue(list, ctx.w, base, replV)
                     deal.capNotes = deal.capNotes or {}
+                    deal.capTarget = ctx.fight and ctx.fight.long
                     table.insert(deal.capNotes, { stat = k, cur = cur, cap = list[1][1], cand = candV,
                         useful = math.max(0, math.min(candV, list[1][1] - base)), after = #list > 1 })
                 end
@@ -1256,6 +1257,10 @@ local function UpgradeContext()
     local dualBuild = ns.GearOffhand(spec, "dual")
     if strict and not dualBuild then canDual = false end
     local w = BuildWeights(spec, ProfileOf(u.profile))
+    -- Leveln oder Endgame, erkannt an den Gegnern deiner letzten Kämpfe: bestimmt, bis wohin Treffer
+    -- und Verteidigung voll zählen
+    local fight = Market.FightProfile(TargetLevel(), own)
+    local tiers = ns.TiersFor(spec, fight.caps)
     -- Obergrenzen (z. B. Verteidigung 440, Treffer 8 %): aktuelle Werte deines Charakters
     local capCur
     local c = own and ns.Tiers(spec)
@@ -1304,7 +1309,7 @@ local function UpgradeContext()
     return {
         cls = cls, spec = spec, own = own, canDual = canDual, strict = strict, dualBuild = dualBuild,
         twoOK = not strict or ns.GearTwoHand(spec), capCur = capCur,
-        level = TargetLevel(), w = w,
+        level = TargetLevel(), w = w, tiers = tiers, fight = fight,
     }
 end
 
@@ -2713,6 +2718,9 @@ local function ShowRowTooltip(row)
                 end
                 GameTooltip:AddLine(line, 0.7, 0.7, 0.7, true)
             end
+            if d.capTarget then
+                GameTooltip:AddLine("Ziele gelten für: " .. d.capTarget .. ".", 0.6, 0.6, 0.6, true)
+            end
         end
         table.sort(d.parts, function(a, b) return a.score > b.score end)
         for i = 1, math.min(3, #d.parts) do
@@ -2971,9 +2979,9 @@ local function CreateUpgradeControls(f)
     c.me:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     c.profiles = {}
-    local pw = math.floor((CW - 8) / 3) -- drei gleich breite Knöpfe über die ganze Zeile
+    local pw = math.floor((LEFTW - 8) / 3) -- drei gleich breite Knöpfe, rechts die Gegner-Auswahl
     for i, p in ipairs(ns.PROFILES) do
-        local b = T.Button(c, p.label, i == 3 and (CW - 2 * (pw + 4)) or pw, 24)
+        local b = T.Button(c, p.label, i == 3 and (LEFTW - 2 * (pw + 4)) or pw, 24)
         b:SetPoint("TOPLEFT", X0 + (i - 1) * (pw + 4), ROW[2])
         b:SetScript("OnClick", function()
             db.upgrade.profile = p.id
@@ -2988,6 +2996,50 @@ local function CreateUpgradeControls(f)
         .. "Schutz-Paladin: alle drei Profile folgen den drei Prioritätslisten des Guides.")
     T.Tooltip(c.profiles[3], "Defensiv", "Ausdauer, Rüstung, Verteidigung und Vermeidung zählen deutlich mehr. "
         .. "Gut zum Leveln. Bei Tanks: etwas mehr Überleben.")
+
+    -- Leveln oder Endgame: erkannt an den Gegnern deiner Kämpfe (nur Anzeige, keine Auswahl)
+    c.target = CreateFrame("Frame", nil, c)
+    c.target:SetSize(RW, 24)
+    c.target:SetPoint("TOPLEFT", X0 + CW - RW, ROW[2])
+    T.Panel(c.target, C.panel2)
+    c.target.text = T.Text(c.target, 11, C.text)
+    c.target.text:SetPoint("LEFT", 6, 0)
+    c.target.text:SetPoint("RIGHT", -6, 0)
+    c.target.text:SetJustifyH("CENTER")
+    c.target.text:SetWordWrap(false)
+    c.target:EnableMouse(true)
+    c.target:SetScript("OnEnter", function(self)
+        local p = Market.FightProfile(TargetLevel(), IsOwnClass())
+        local caps = p.caps
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Leveln oder Endgame", C.accent[1], C.accent[2], C.accent[3])
+        GameTooltip:AddLine("GoldFlip merkt sich, gegen welche Gegner du kämpfst, und rechnet danach, bis wohin "
+            .. "Treffer und Verteidigung voll zählen. Gegen tiefere Gegner reicht viel weniger als gegen Bosse.",
+            1, 1, 1, true)
+        GameTooltip:AddLine(" ")
+        if p.detected then
+            local s = p.share
+            GameTooltip:AddLine(string.format("Aus deinen letzten Kämpfen (%d erfasst):", p.n), 1, 0.82, 0.2)
+            GameTooltip:AddDoubleLine("grüne / gelbe Gegner:", string.format("%d %% / %d %%",
+                math.floor(s.green * 100 + 0.5), math.floor(s.yellow * 100 + 0.5)), 0.8, 0.8, 0.8, 1, 1, 1)
+            GameTooltip:AddDoubleLine(p.endgame and "Bosse:" or "orange Gegner und Bosse:", string.format("%d %%",
+                math.floor((s.orange + s.boss) * 100 + 0.5)), 0.8, 0.8, 0.8, 1, 1, 1)
+        else
+            GameTooltip:AddLine(string.format("Noch zu wenig Kämpfe erfasst (%d von %d). Bis dahin gilt: %s.",
+                p.n, Market.FIGHT_MIN, p.endgame and "Endgame mit Bossen" or "Leveln gegen gleichstufige Gegner"),
+                1, 0.82, 0.2, true)
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddDoubleLine("Treffer zählt voll bis (Nahkampf / Zauber):", string.format("%.1f %% / %.1f %%",
+            caps.hit, caps.shit), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Verteidigung gegen Krits:", tostring(caps.def), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Ältere Kämpfe zählen mit der Zeit weniger, so passt sich das an, wenn du z. B. von "
+            .. "Questen zu Dungeons wechselst.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    c.target:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
 
     c.level = T.Cycler(c, LEFTW - 2 * (cyw + 4), StepLevel)
     c.level:SetPoint("LEFT", c.spec, "RIGHT", 4, 0)
@@ -3596,7 +3648,13 @@ local function RefreshUpgradeControls()
     for _, b in ipairs(c.profiles) do
         b:SetActive(b.profile.id == u.profile)
     end
+    local p = Market.FightProfile(TargetLevel(), own)
+    local short = p.detected and ({ green = "grün", yellow = "gelb", orange = "orange", boss = "Bosse" })[p.top] or nil
+    local col = ({ green = "ff40d040", yellow = "ffffd100", orange = "ffff8020", boss = "ffff4040" })[p.top or "yellow"]
+    c.target.text:SetText((p.endgame and "Endgame" or "Leveln")
+        .. (short and (": |c" .. col .. short .. "|r") or (T.Hex(C.muted) .. " (lernt noch)|r")))
 end
+
 
 -- Sichtbare Einträge: Suchfilter und vom Nutzer gewählte Sortierung
 local function ItemName(d)
@@ -7213,6 +7271,90 @@ for _, ev in ipairs({ "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIV
                      "OWNED_AUCTIONS_UPDATED", "AUCTION_HOUSE_AUCTION_CREATED",
                      "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
     pcall(events.RegisterEvent, events, ev) -- je nach Client gibt es nicht alle
+end
+
+do -- Leveln oder Endgame: Stufen der Gegner, gegen die du kämpfst
+-- Bei Kampfbeginn und bei jedem Zielwechsel im Kampf wird das Ziel einmal gezählt (je Gegner nur
+-- einmal), als Stufe des Gegners minus eigene Stufe (-3 bis +3; Bosse und "??" als +3). Ältere Kämpfe
+-- verblassen (Faktor 0,98 je neuem Kampf), so folgt das Ergebnis deiner aktuellen Spielweise.
+local DECAY, MIN_FIGHTS = 0.98, 12
+local seen, seenN = {}, 0
+local function charKey()
+    return (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+end
+Market.FIGHT_MIN = MIN_FIGHTS
+
+function Market.RecordFight(unit)
+    unit = unit or "target"
+    if not db or not (UnitExists and UnitExists(unit)) then return false end
+    if UnitIsPlayer and UnitIsPlayer(unit) then return false end
+    if UnitCanAttack and not UnitCanAttack("player", unit) then return false end
+    if UnitIsDead and UnitIsDead(unit) then return false end
+    local guid = UnitGUID and UnitGUID(unit)
+    if guid then
+        if seen[guid] then return false end
+        seen[guid] = true
+        seenN = seenN + 1
+        if seenN > 500 then wipe(seen); seenN = 0 end
+    end
+    local lvl, me = UnitLevel(unit), UnitLevel("player")
+    if type(lvl) ~= "number" or type(me) ~= "number" or me <= 0 then return false end
+    local cls = UnitClassification and UnitClassification(unit)
+    local d
+    if lvl < 0 or cls == "worldboss" then d = 3 else d = math.max(-3, math.min(3, lvl - me)) end
+    if type(db.fights) ~= "table" then db.fights = {} end
+    local f = db.fights[charKey()]
+    if type(f) ~= "table" then f = { n = 0, c = {} }; db.fights[charKey()] = f end
+    for k, v in pairs(f.c) do f.c[k] = v * DECAY end
+    f.c[d] = (f.c[d] or 0) + 1
+    f.n, f.t = (f.n or 0) + 1, time()
+    return true
+end
+
+-- Ergebnis für die Upgrades: Ziele für Treffer/Verteidigung und eine kurze Beschreibung.
+-- Zu wenig Kämpfe (oder andere Klasse): auf Stufe 60 Endgame (Bosse), darunter gleichstufige Gegner.
+function Market.FightProfile(level, own)
+    local f = own and db and type(db.fights) == "table" and db.fights[charKey()]
+    local endgame = (level or 60) >= MAX_LEVEL
+    local p = { n = f and f.n or 0, endgame = endgame }
+    local total, share = 0, { green = 0, yellow = 0, orange = 0, boss = 0 }
+    if f and (f.n or 0) >= MIN_FIGHTS then
+        for d, v in pairs(f.c) do
+            d = tonumber(d)
+            total = total + v
+            -- Farben wie im Spiel: grün mehr als 2 Stufen tiefer, gelb bis 2 darüber; +3 und "??" beim
+            -- Leveln orange, im Endgame Bosse
+            local k = d <= -3 and "green" or (d <= 2 and "yellow" or (endgame and "boss" or "orange"))
+            share[k] = share[k] + v
+        end
+    end
+    if total > 0 then
+        p.caps = ns.FightCaps(f.c, level)
+        p.detected = true
+        for k, v in pairs(share) do share[k] = v / total end
+        p.share = share
+        local top, best = "yellow", -1
+        for _, k in ipairs({ "green", "yellow", "orange", "boss" }) do
+            if share[k] > best then top, best = k, share[k] end
+        end
+        local word = { green = "grüne Gegner", yellow = "gelbe Gegner", orange = "orange Gegner", boss = "Bosse" }
+        p.label = (endgame and "Endgame" or "Leveln") .. ", meist " .. word[top]
+        p.top = top
+    else
+        p.caps = ns.TargetCaps(endgame and 3 or 0, level)
+        p.label = endgame and "Endgame" or "Leveln"
+    end
+    p.long = p.label .. (p.detected and " (aus deinen letzten Kämpfen)" or " (noch zu wenig Kämpfe erfasst)")
+    return p
+end
+
+local ff = CreateFrame("Frame")
+ff:RegisterEvent("PLAYER_REGEN_DISABLED")
+ff:RegisterEvent("PLAYER_TARGET_CHANGED")
+ff:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_TARGET_CHANGED" and not (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
+    pcall(Market.RecordFight, "target")
+end)
 end
 
 ---------------------------------------------------------------------------

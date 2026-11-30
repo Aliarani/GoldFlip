@@ -3,6 +3,15 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.32.0", items = {
+        "Upgrades erkennen jetzt selbst, ob du levelst oder im Endgame bist: GoldFlip merkt sich die Stufe der "
+            .. "Gegner, gegen die du kämpfst, und rechnet danach, bis wohin Treffer und Verteidigung voll zählen.",
+        "Gegen grüne Gegner zählt Treffer nur bis etwa 4,4 %, gegen gleichstufige bis 5 %, gegen Bosse wie bisher "
+            .. "bis 8 % (Zauber 17 %). Kämpfst du gemischt, liegt das Ziel dazwischen.",
+        "Anzeige rechts neben der Spielweise (z. B. \"Leveln: grün\"); der Tooltip zeigt, wie sich deine Kämpfe "
+            .. "verteilen. Ältere Kämpfe zählen mit der Zeit weniger.",
+        "Das Verteidigungs-Ziel richtet sich nach deiner Stufe und deinen Gegnern statt fest 440.",
+    } },
     { version = "1.31.0", items = {
         "Stat-Gewichte überarbeitet nach den WoW-Forever-Guides von Wowhead und den BiS-Listen von wowtbc.gg "
             .. "(alle 31 Specs nachgerechnet).",

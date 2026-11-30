@@ -439,6 +439,67 @@ function ns.Tiers(spec)
     return t
 end
 
+-- Gegen welche Gegner wird gekämpft? Die Caps oben gelten gegen Bosse (+3 Stufen). Beim Leveln
+-- kämpft man meist gegen tiefere oder gleichstufige Gegner: dort reicht viel weniger Treffer.
+-- Werte laut Wowhead (Forever, Charakterfenster): Nahkampf 5 / 5,5 / 6 / 8 %, Zauber 4 / 6 / 11 / 17 %
+-- gegen gleiche Stufe bis +3. Tiefere Gegner: Nahkampf 5 % - 0,04 % je fehlendem Waffenfertigkeitspunkt
+-- (5 je Stufe), Zauber 1 % weniger je Stufe bis zum Mindest-Fehlschlag von 1 %. Ausweichen/Parieren
+-- normaler Gegner wie der Nahkampf-Fehlschlag, Bosse 6,5 / 14 %. Verteidigung gegen Krits:
+-- Waffenfertigkeit des Gegners (5 je Stufe) + 125. diff = Stufe des Gegners minus eigene Stufe (-3 bis +3).
+local CAP_MELEE = { [-3] = 4.4, [-2] = 4.6, [-1] = 4.8, [0] = 5, [1] = 5.5, [2] = 6, [3] = 8 }
+local CAP_SPELL = { [-3] = 1, [-2] = 2, [-1] = 3, [0] = 4, [1] = 6, [2] = 11, [3] = 17 }
+local CAP_DODGE = { [-3] = 4.4, [-2] = 4.6, [-1] = 4.8, [0] = 5, [1] = 5.5, [2] = 6, [3] = 6.5 }
+local CAP_PARRY = { [-3] = 4.4, [-2] = 4.6, [-1] = 4.8, [0] = 5, [1] = 5.5, [2] = 6, [3] = 14 }
+
+function ns.TargetCaps(diff, level)
+    diff = CAP_MELEE[diff] and diff or 3
+    level = level or 60
+    return { hit = CAP_MELEE[diff], shit = CAP_SPELL[diff], exp = CAP_DODGE[diff], exp2 = CAP_PARRY[diff],
+             def = 5 * (level + diff) + 125 }
+end
+
+-- Ziele aus einer Verteilung der Kämpfe ({ [diff] = Gewicht }): gewichteter Mittelwert, damit z. B.
+-- "meist grün, ab und zu gelb" zwischen beiden Zielen liegt
+function ns.FightCaps(dist, level)
+    local out, total = { hit = 0, shit = 0, exp = 0, exp2 = 0, def = 0 }, 0
+    for d, wgt in pairs(dist or {}) do
+        if type(wgt) == "number" and wgt > 0 then
+            local c = ns.TargetCaps(tonumber(d), level)
+            for k in pairs(out) do out[k] = out[k] + c[k] * wgt end
+            total = total + wgt
+        end
+    end
+    if total <= 0 then return nil end
+    for k, v in pairs(out) do out[k] = v / total end
+    out.def = math.floor(out.def + 0.5)
+    return out
+end
+
+-- Stufen eines Specs auf die Caps einer Gegnerart umrechnen (die Grundwerte gelten gegen Bosse auf 60)
+local tierCache = setmetatable({}, { __mode = "k" })
+function ns.TiersFor(spec, caps)
+    local base = ns.Tiers(spec)
+    if not base or not caps then return base end
+    local key = string.format("%s/%s/%s/%s/%s", caps.hit, caps.shit, caps.exp, caps.exp2, caps.def)
+    local byKey = tierCache[spec] or {}
+    tierCache[spec] = byKey
+    if byKey[key] then return byKey[key] end
+    local map = { [8] = caps.hit, [ns.SPELL_HIT_CAP] = caps.shit, [6.5] = caps.exp, [14] = caps.exp2, [440] = caps.def }
+    local out = {}
+    for stat, list in pairs(base) do
+        local t, prev = {}, -math.huge
+        for i, tier in ipairs(list) do
+            local hi = map[tier[1]] or tier[1]
+            if hi < prev then hi = prev end -- aufsteigend halten (z. B. Zauber-Cap unter Nahkampf-Cap)
+            t[i] = { hi, tier[2] }
+            prev = hi
+        end
+        out[stat] = t
+    end
+    byKey[key] = out
+    return out
+end
+
 -- Wert von "amount" Punkten eines Stats, wenn man schon "from" hat
 function ns.TierValue(list, w, from, amount)
     if amount <= 0 then return 0 end
