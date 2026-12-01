@@ -21,6 +21,7 @@ Market.Bind(function(d, u) db, ui = d, u end)
 -- Spiel eine Drosselung, wird später erneut gesendet. Übernommen wird nur von Gildenmitgliedern und nur,
 -- was angefragt wurde; Preise weit außerhalb des eigenen Medians werden verworfen.
 local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 8, 1.5
+local ASK_EVERY = 900 -- alle 15 Minuten die Gilde nach neuen Scans fragen
 local G = { list = {}, out = {}, downloads = {}, sending = {}, queued = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
 Market.Guild = G
 
@@ -329,6 +330,30 @@ local function List()
     return G.list
 end
 
+-- Wer laut Gildenliste offline ist (oder die Gilde verlassen hat), kann nichts mehr senden: seine Scans
+-- verschwinden aus der Liste, ein laufender Download wird abgebrochen
+function Market.GuildDropOffline()
+    if not (db and GetNumGuildMembers and GetGuildRosterInfo) then return 0 end
+    local count = GetNumGuildMembers() or 0
+    if count == 0 then return 0 end -- Gildenliste noch nicht geladen
+    local online = {}
+    for i = 1, count do
+        local name, _, _, _, _, _, _, _, isOnline = GetGuildRosterInfo(i)
+        if name and isOnline then online[baseName(name)] = true end
+    end
+    local seen, dropped = List(), 0
+    for key, e in pairs(seen) do
+        -- wer sich gerade gemeldet hat, ist online, auch wenn die Gildenliste das noch nicht zeigt
+        if type(e) ~= "table" or (not online[baseName(e.from)] and time() - (e.seen or 0) > 120) then
+            seen[key] = nil
+            G.downloads[key] = nil
+            dropped = dropped + 1
+        end
+    end
+    if dropped > 0 and Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+    return dropped
+end
+
 local function Imported(e) return db and type(db.guildImported) == "table" and db.guildImported[e.from .. ":" .. e.id] end
 Market.GuildImported = Imported
 
@@ -353,10 +378,11 @@ local function OnMessage(text, channel, sender)
                     from, KIND_NAME[k] or "Scan", date("%d.%m. %H:%M", e.t), e.n))
             end
             -- automatisch holen, wenn neuer als deine eigenen Daten und gerade nichts anderes lädt
-            -- je Absender höchstens alle 30 Minuten, sonst lädt ein Dauerscan ständig
+            -- je Absender höchstens alle 15 Minuten (so oft fragt GoldFlip die Gilde), sonst lädt ein
+            -- Dauerscan ständig
             G.lastAuto = G.lastAuto or {}
             if db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600 and not next(G.downloads)
-                and time() - (G.lastAuto[from] or 0) >= 1800 then
+                and time() - (G.lastAuto[from] or 0) >= ASK_EVERY then
                 G.lastAuto[from] = time()
                 Market.GuildRequest(e)
             end
@@ -423,11 +449,13 @@ local gf = CreateFrame("Frame")
 gf:RegisterEvent("CHAT_MSG_ADDON")
 gf:RegisterEvent("PLAYER_LOGIN")
 gf:RegisterEvent("PLAYER_LEAVING_WORLD")
+gf:RegisterEvent("GUILD_ROSTER_UPDATE")
 gf:RegisterEvent("PLAYER_ENTERING_WORLD")
 gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
     -- Ladebildschirm (Zonenwechsel): Senden anhalten; danach weitersenden und als Empfänger sofort nach den
     -- Stücken fragen, die währenddessen verloren gingen
     if event == "PLAYER_LEAVING_WORLD" then G.paused = true return end
+    if event == "GUILD_ROSTER_UPDATE" then Market.GuildDropOffline() return end
     if event == "PLAYER_ENTERING_WORLD" then
         G.paused = false
         if #G.out > 0 and not G.pumping then Pump() end
@@ -445,7 +473,21 @@ gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
             G.list = db.guildSeen
         end
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
-        C_Timer.After(20, function() if enabled() then Market.GuildAsk() end end)
+        -- nach dem Einloggen und danach alle 15 Minuten fragen, wer neue Scans hat; jede Minute die
+        -- Gildenliste auffrischen (wer offline ging, verschwindet aus der Liste)
+        local function ask()
+            if enabled() then Market.GuildAsk() end
+            C_Timer.After(ASK_EVERY, ask)
+        end
+        C_Timer.After(20, ask)
+        local function roster()
+            if enabled() then
+                if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster)
+                elseif GuildRoster then pcall(GuildRoster) end
+            end
+            C_Timer.After(60, roster)
+        end
+        C_Timer.After(5, roster)
         C_Timer.After(1, function() Market.RefreshGuildInfo() end)
         return
     end

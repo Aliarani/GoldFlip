@@ -1201,12 +1201,19 @@ local function AddDeal(deal)
     end
 end
 
+-- Bei Gleichstand entscheidet der Schlüssel: table.sort ist nicht stabil, sonst tauschen gleich gute
+-- Einträge bei jeder Neuberechnung die Plätze (die Liste flackert)
 local function SortDeals()
-    table.sort(deals.SNIPE, function(a, b) return a.profit > b.profit end)
-    table.sort(deals.VENDOR, function(a, b) return a.profit > b.profit end)
+    local function byProfit(a, b)
+        if a.profit ~= b.profit then return a.profit > b.profit end
+        return (a.key or "") < (b.key or "")
+    end
+    table.sort(deals.SNIPE, byProfit)
+    table.sort(deals.VENDOR, byProfit)
     table.sort(deals.UPGRADE, function(a, b)
         if a.rank ~= b.rank then return a.rank > b.rank end
-        return a.price < b.price
+        if a.price ~= b.price then return a.price < b.price end
+        return (a.key or "") < (b.key or "")
     end)
 end
 
@@ -1774,7 +1781,7 @@ end
 -- Rest der Auswertung, sobald alle Items gespeichert sind
 function Market.FinishScanTail(job)
     local mode, rep, partial = job.mode, job.rep, job.partial
-    local n = Market.StoreDone(job)
+    local n = job.n or Market.StoreDone(job)
     wipe(Market.countCache)
     if mode == "UPGRADE" then upgradeScanMeta = job.meta end
     alertsEnabled = true
@@ -1818,6 +1825,17 @@ end
 function Market.RunStore(job)
     if scan.job ~= job then return end -- schon fertig (Market.FlushStore)
     local ok, err = pcall(function()
+        -- großer Scan: Abschluss (Abverkauf, Abdeckung) und Auswertung mit Anzeige je in einem eigenen Bild
+        if job.phase == "store" then
+            job.n, job.phase = Market.StoreDone(job), "tail"
+            C_Timer.After(0, function() Market.RunStore(job) end)
+            return
+        elseif job.phase == "tail" then
+            scan.job = nil
+            Market.FinishScanTail(job)
+            return
+        end
+        job.slices = (job.slices or 0) + 1
         local done
         if debugprofilestop then
             local stop = debugprofilestop() + 8
@@ -1825,9 +1843,12 @@ function Market.RunStore(job)
         else
             done = Market.StoreStep(job, 2000)
         end
-        if done then
+        if done and job.slices > 1 then
+            job.phase = "store"
+            C_Timer.After(0, function() Market.RunStore(job) end)
+        elseif done then
             scan.job = nil
-            Market.FinishScanTail(job)
+            Market.FinishScanTail(job) -- kleiner Scan: sofort fertig
         else
             SetStatus(string.format("Werte den Scan aus ... %d %%", math.floor((job.i - 1) / #job.results * 100)))
             C_Timer.After(0, function() Market.RunStore(job) end)
@@ -1842,7 +1863,7 @@ function Market.FlushStore()
     local job = scan.job
     if not job then return end
     local ok, err = pcall(function()
-        Market.StoreStep(job)
+        if not job.phase then Market.StoreStep(job) end
         scan.job = nil
         Market.FinishScanTail(job)
     end)
@@ -1890,7 +1911,7 @@ local function ContinueScan()
     local n = #results
     SetStatus(string.format("Scanne ... %d Items", n))
     -- Zwischenstand auswerten (ohne Aufzeichnung); je größer die Liste, desto seltener
-    if n > 0 and GetTime() >= (scan.previewAt or 0) then
+    if n > 0 and not scan.noPreview and GetTime() >= (scan.previewAt or 0) then
         local t0 = debugprofilestop and debugprofilestop()
         StoreResults(results, scan.mode, false, true)
         if scan.mode == "UPGRADE" then upgradeScanMeta = scan.meta end
@@ -1899,6 +1920,9 @@ local function ContinueScan()
         SetStatus(string.format("Scanne ... %d Items  ·  %s", n, DealSummary(scan.mode)))
         local cost = t0 and (debugprofilestop() - t0) / 1000 or 0 -- Sekunden
         scan.previewAt = GetTime() + math.max(1.5, cost * 15)
+        -- Zwischenstand rechnet alle bisher gefundenen Items neu: wird er selbst zum Ruckler (über 25 ms),
+        -- für diesen Scan keine weiteren; das Ergebnis kommt am Ende ohnehin (in Häppchen)
+        if cost > 0.025 then scan.noPreview = true end
     end
     if scan.requesting then return end
     scan.requesting = true
@@ -1933,6 +1957,7 @@ local function StartScan(mode, auto, passive)
     scan.keepAlerts = nil
     scan.started = GetTime()
     scan.previewAt = 0 -- die erste Seite sofort zeigen
+    scan.noPreview = nil
     scan.results, scan.acc = nil, nil
     scan.repStarted = false
     scan.kind = (mode == "MARKET" and (passive or Market.CanReplicate())) and "REPLICATE" or "BROWSE"
@@ -3973,7 +3998,11 @@ local function VisibleDeals()
     local quals = db.qualFilter[currentTab]
     if quals and not next(quals) then quals = nil end
     local topOnly = currentTab == "UPGRADE" and db.upTopOnly and db.settings.topDeals ~= false
+    -- Items dieser Ansicht: nur wenn eines davon seine Itemdaten bekommt, wird neu gezeichnet
+    local listed = {}
+    Market.listedIDs = listed
     for _, d in ipairs(src) do
+        if d.itemID then listed[d.itemID] = true end
         if topOnly and not d.top then
             -- nur Top-Deals gewünscht
         elseif cats and not cats[Market.Category(d.itemID)] then
@@ -5531,10 +5560,16 @@ function Market.ProcessReplicate(token)
     local function step()
         if not (scan.active and scan.token == token) then return end
         local ok, err = pcall(function()
+            -- höchstens CHUNK Auktionen und etwa 8 ms je Bild: sonst ruckelt das Spiel, solange der
+            -- Komplett-Scan verarbeitet wird (jede Auktion fragt den Client mehrmals ab)
             local stop = math.min(total, i + CHUNK)
+            local deadline = debugprofilestop and debugprofilestop() + 8
+            local n = 0
             while i < stop do
                 if not add(i) then pending[#pending + 1] = i end
                 i = i + 1
+                n = n + 1
+                if deadline and n % 50 == 0 and debugprofilestop() >= deadline then break end
             end
         end)
         if not ok then return fail(err) end
@@ -6932,7 +6967,10 @@ events:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" then
         OnGearOrSpecChanged()
     elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
-        if ui and ui:IsShown() and not infoQueued then
+        -- nach einem großen Scan kommen Daten für Tausende Items: nur neu zeichnen, wenn eines davon in der
+        -- angezeigten Liste steht (sonst flackert sie zweimal pro Sekunde)
+        local listed = Market.listedIDs
+        if ui and ui:IsShown() and not infoQueued and (not arg1 or not listed or listed[arg1]) then
             infoQueued = true
             C_Timer.After(0.5, function()
                 infoQueued = false

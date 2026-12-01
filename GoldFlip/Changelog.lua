@@ -17,6 +17,13 @@ ns.CHANGELOG = {
         "Der Export für die REST-Schnittstelle ist jetzt standardmäßig aus. Er machte die gespeicherte Datei etwa "
             .. "doppelt so groß und das Ausloggen langsamer. Bei Bedarf: Einstellungen > Allgemein > Schnittstelle "
             .. "oder einmalig /gf export.",
+        "Weniger Ruckeln beim Scannen: Der Komplett-Scan verarbeitet höchstens etwa 8 ms je Bild, der Zwischenstand "
+            .. "während eines normalen Scans entfällt, sobald er selbst ruckeln würde, und das Scan-Ende verteilt sich "
+            .. "auf mehrere Bilder.",
+        "Gilde: Wer ausloggt, verschwindet aus der Liste (ein laufender Download wird abgebrochen). Alle 15 Minuten "
+            .. "fragt GoldFlip die Gilde nach neuen Scans.",
+        "Kein Flackern mehr in den Listen nach einem großen Scan: Gleich gute Einträge behalten ihre Reihenfolge, "
+            .. "und neu gezeichnet wird nur, wenn ein angezeigtes Item seine Daten bekommt.",
         "Fehler behoben: Im Export fehlten Handwerk, Verkaufen und eigene Auktionen.",
         "Upgrades: Bei Ringen, Schmuck und Einhandwaffen (Haupt- oder Nebenhand) wählt GoldFlip den Platz jetzt "
             .. "erst, nachdem Treffer und Verteidigung über dem Ziel abgezogen sind. Ein Ring mit verschwendetem "
