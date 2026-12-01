@@ -11,7 +11,7 @@ local Market = ns.Market
 local core = Market.core
 local Median, GetInfo, DisplayName, PlayerLevel = core.Median, core.GetInfo, core.DisplayName, core.PlayerLevel
 local ProfileOf, BuildWeights, Score, StatsOfLink = core.ProfileOf, core.BuildWeights, core.Score, core.StatsOfLink
-local EquippedScore, UpgradeContext = core.EquippedScore, core.UpgradeContext
+local UpgradeContext, CanUse = core.UpgradeContext, core.CanUse
 local Deposit, SellTime, deals = core.Deposit, core.SellTime, core.deals
 local db
 Market.Bind(function(d) db = d end)
@@ -366,16 +366,41 @@ function A.ApiUpgrade(link)
     if type(link) ~= "string" or not db then return nil end
     local ok, ctx = pcall(UpgradeContext)
     if not ok or type(ctx) ~= "table" then return nil end
+    -- dieselbe Rechnung wie der Upgrades-Reiter: Tragbarkeit, Nebenhand, Obergrenzen je Platz, Effekte
     local stats = StatsOfLink(link)
-    local _, _, _, loc = C_Item.GetItemInfoInstant(link)
+    local itemID = tonumber(string.match(link, "item:(%d+)"))
+    local _, _, _, loc, _, classID, subclassID = C_Item.GetItemInfoInstant(link)
     if not stats or not loc or loc == "" or not ns.EQUIP_SLOTS[loc] then return nil end
+    local minLevel = itemID and select(5, GetInfo(itemID))
+    local usable = CanUse(ctx.cls, ctx.level, loc, classID, subclassID, ctx.spec, ctx.strict)
+        and not (minLevel and minLevel > ctx.level)
     local score = Score(stats, ctx.w, loc)
-    local eq, slot = EquippedScore(loc, ctx.w, ctx, tonumber(string.match(link, "item:(%d+)")), stats)
-    local r = { score = score, equipped = eq, slot = slot, class = db.upgrade.class, spec = db.upgrade.spec,
-                profile = db.upgrade.profile }
-    if eq then
-        r.gain = score - eq
-        r.gainPct = eq > 0 and (score - eq) / eq * 100 or nil
+    local ohScore
+    if loc == "INVTYPE_WEAPON" and ctx.canDual and ns.HandSpeedMatters(ctx.w) then
+        ohScore = Score(stats, ctx.w, loc, nil, "oh")
+        if not ctx.own and ohScore > score then score = ohScore end
+    end
+    local r = { score = score, usable = usable and true or false, own = ctx.own,
+                class = db.upgrade.class, spec = db.upgrade.spec, profile = db.upgrade.profile }
+    -- verglichen wird mit deiner Ausrüstung nur, wenn im Upgrades-Reiter deine eigene Klasse gewählt ist
+    if not ctx.own then return r end
+    Market.eqMissing = false
+    local cmp = Market.CompareEquipped(ctx, stats, loc, itemID, score, ohScore)
+    if not cmp then return r end
+    r.score, r.equipped, r.slot, r.hand = cmp.score, cmp.equipped, cmp.label, cmp.hand
+    r.gain = cmp.score - cmp.equipped
+    r.gainPct = cmp.equipped > 0 and r.gain / cmp.equipped * 100 or nil
+    r.loading = Market.eqMissing or nil -- getragene Items noch nicht geladen: später nochmal fragen
+    for _, n in ipairs(cmp.capNotes or {}) do
+        r.caps = r.caps or {}
+        r.caps[#r.caps + 1] = { stat = n.stat, current = n.cur, target = n.cap, item = n.cand, useful = n.useful }
+    end
+    for _, x in ipairs(cmp.repl or {}) do
+        local fx = x[1] and ns.ItemEffect(x[1])
+        if fx then
+            r.effectLost = fx
+            if not ns.EffectProcDps(fx) then r.unsure = true end
+        end
     end
     return r
 end
@@ -399,7 +424,7 @@ GoldFlipAPI = {
         GetSellSuggestion = A.ApiSell,
         -- günstigste/teuerste Zeit, falls ein Rhythmus erkannt ist
         GetRhythm = A.ApiRhythm,
-        -- Wertung eines Items für die Auswahl im Upgrades-Tab (Klasse/Spec/Spielweise)
+        -- Wertung eines Items wie im Upgrades-Tab (Tragbarkeit, Platz mit Obergrenzen, Effekte; README)
         GetUpgrade = A.ApiUpgrade,
         -- fn(event, ...) bei "SCAN_FINISHED" ("market" oder "upgrade", "browse" oder "replicate")
         RegisterCallback = function(fn)

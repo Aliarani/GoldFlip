@@ -946,6 +946,85 @@ local function EquippedScore(equipLoc, w, ctx, itemID, cand)
     return pick.score, label, alts, pick.link ~= nil, { { pick.link, 1 } }
 end
 
+do -- Vergleich mit der getragenen Ausrüstung, gemeinsam für den Upgrades-Reiter und GoldFlipAPI.GetUpgrade
+    -- Obergrenzen mit deinen aktuellen Werten: was über das Ziel hinausgeht, zählt kaum. Gerechnet für
+    -- den Tausch gegen `repl` (das ersetzte Item nimmt seinen Treffer mit).
+    local function CapAdjust(ctx, stats, score, eqScore, repl)
+        local notes
+        if not (ctx.capCur and repl) then return score, eqScore end
+        local tiers = ctx.tiers or ns.Tiers(ctx.spec)
+        for k, cur in pairs(ctx.capCur) do
+            local list, wk = tiers[k], ctx.w[k] or 0
+            local candV = stats[k] or 0
+            local replV = 0
+            for _, r in ipairs(repl) do
+                local rs = r[1] and StatsOfLink(r[1])
+                replV = replV + (rs and rs[k] or 0) * r[2]
+            end
+            if list and wk > 0 and (candV > 0 or replV > 0) then
+                -- linear gerechneten Anteil durch den Stufenwert ersetzen
+                local base = cur - replV
+                score = score - candV * wk + ns.TierValue(list, ctx.w, base, candV)
+                eqScore = eqScore - replV * wk + ns.TierValue(list, ctx.w, base, replV)
+                notes = notes or {}
+                notes[#notes + 1] = { stat = k, cur = cur, cap = list[1][1], cand = candV,
+                    useful = math.max(0, math.min(candV, list[1][1] - base)), after = #list > 1 }
+            end
+        end
+        return score, eqScore, notes
+    end
+
+    local function SlotValue(ctx, slot)
+        local link = GetInventoryItemLink("player", slot)
+        if not link then return 0, nil end
+        local _, _, _, loc = C_Item.GetItemInfoInstant(link)
+        return Score(StatsOfLink(link), ctx.w, loc, nil, slot == 17 and "oh" or nil), link, loc
+    end
+
+    -- score: Wertung als Haupthand bzw. für den Platz, ohScore: als Nebenhand (nur bei Beidhändigkeit).
+    -- Jeder mögliche Platz (beide Ring-/Schmuckplätze, Haupt- oder Nebenhand) wird mit Obergrenze
+    -- gerechnet; gewählt wird der größte tatsächliche Gewinn. nil: kein Vergleich möglich.
+    function Market.CompareEquipped(ctx, stats, equipLoc, itemID, score, ohScore)
+        local eqScore, label, alts, occupied, repl, hand = EquippedScore(equipLoc, ctx.w, ctx, itemID,
+            ohScore and stats or nil)
+        if not eqScore then return nil end
+        local opts = {}
+        if alts then
+            local same
+            for _, a in ipairs(alts) do if a.same then same = a end end
+            for _, a in ipairs(alts) do
+                if not same or a == same then
+                    opts[#opts + 1] = { cand = score, eq = a.score, repl = { { a.link, 1 } }, alt = a,
+                        occupied = a.link ~= nil, label = a.label .. (a.name and (": " .. a.name) or " (leer)") }
+                end
+            end
+        elseif equipLoc == "INVTYPE_WEAPON" and ctx.canDual and (hand == "oh" or label == "Haupthand") then
+            local _, _, mhLoc = SlotValue(ctx, 16)
+            if mhLoc ~= "INVTYPE_2HWEAPON" then
+                local mh, mhLink = SlotValue(ctx, 16)
+                local oh, ohLink = SlotValue(ctx, 17)
+                opts[1] = { cand = score, eq = mh, repl = { { mhLink, 1 } }, label = "Haupthand" }
+                opts[2] = { cand = ohScore or score, eq = oh, repl = { { ohLink, 1 } }, label = "Nebenhand", hand = "oh" }
+            end
+        end
+        if #opts == 0 then
+            opts[1] = { cand = (hand == "oh" and ohScore) or score, eq = eqScore, repl = repl, label = label,
+                occupied = occupied, hand = hand }
+        end
+        local best
+        for _, o in ipairs(opts) do
+            o.score, o.equipped, o.capNotes = CapAdjust(ctx, stats, o.cand, o.eq, o.repl)
+            o.gain = o.score - o.equipped
+            if not best or o.gain > best.gain then best = o end
+        end
+        if alts then
+            for _, a in ipairs(alts) do a.replace = (a == best.alt) or nil end
+        end
+        best.alts, best.rawScore = alts, best.cand
+        return best
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Datenbank
 ---------------------------------------------------------------------------
@@ -1171,15 +1250,14 @@ local function EvaluateUpgrade(e, ctx)
     deal.effectNew = ns.ItemEffect((select(2, GetInfo(e.itemID))))
     if ctx.own then
         Market.eqMissing = false
-        local eqScore, slotLabel, alts, occupied, repl, hand = EquippedScore(equipLoc, ctx.w, ctx, e.itemID,
-            ohScore and stats or nil)
+        -- Platz (Ring 1/2, Haupt-/Nebenhand) mit Obergrenze gewählt: größter tatsächlicher Gewinn
+        local cmp = Market.CompareEquipped(ctx, stats, equipLoc, e.itemID, score, ohScore)
         if Market.eqMissing then ctx.eqMissing = true; return false end -- später nochmal
-        if not eqScore then return true end
-        if hand == "oh" and ohScore then
-            score, parts = ohScore, ohParts
-            deal.score, deal.parts = score, parts
-        end
-        if score <= 0 then return true end
+        if not cmp then return true end
+        local eqScore, slotLabel, alts, occupied, repl = cmp.equipped, cmp.label, cmp.alts, cmp.occupied, cmp.repl
+        if cmp.hand == "oh" and ohScore then parts = ohParts end
+        deal.parts = parts
+        if cmp.rawScore <= 0 then return true end
         for _, r in ipairs(repl or {}) do
             -- Proc/Benutzen-Effekt des getragenen Items steckt nicht in der Wertung: unsicher, kein Top-Deal
             local fx = r[1] and ns.ItemEffect(r[1])
@@ -1194,31 +1272,13 @@ local function EvaluateUpgrade(e, ctx)
                 table.insert(deal.lostEnchant, { text = c.enchant, counted = c.enchantCounted })
             end
         end
-        -- Obergrenzen mit deinen aktuellen Werten: was über das Ziel hinausgeht, zählt kaum
-        if ctx.capCur and repl then
-            local tiers = ctx.tiers or ns.Tiers(ctx.spec)
-            for k, cur in pairs(ctx.capCur) do
-                local list, wk = tiers[k], ctx.w[k] or 0
-                local candV = stats[k] or 0
-                local replV = 0
-                for _, r in ipairs(repl) do
-                    local rs = r[1] and StatsOfLink(r[1])
-                    replV = replV + (rs and rs[k] or 0) * r[2]
-                end
-                if list and wk > 0 and (candV > 0 or replV > 0) then
-                    -- linear gerechneten Anteil durch den Stufenwert ersetzen
-                    local base = cur - replV
-                    score = score - candV * wk + ns.TierValue(list, ctx.w, base, candV)
-                    eqScore = eqScore - replV * wk + ns.TierValue(list, ctx.w, base, replV)
-                    deal.capNotes = deal.capNotes or {}
-                    deal.capTarget = ctx.fight and ctx.fight.long
-                    table.insert(deal.capNotes, { stat = k, cur = cur, cap = list[1][1], cand = candV,
-                        useful = math.max(0, math.min(candV, list[1][1] - base)), after = #list > 1 })
-                end
-            end
-            deal.score = score
-            if score <= 0 then return true end
+        -- Obergrenzen (schon in CompareEquipped eingerechnet): was über das Ziel hinausgeht, zählt kaum
+        score = cmp.score
+        deal.score = score
+        if cmp.capNotes then
+            deal.capNotes, deal.capTarget = cmp.capNotes, ctx.fight and ctx.fight.long
         end
+        if score <= 0 then return true end
         local gain = score - eqScore
         if gain <= 0 then return true end
         if alts then
@@ -6632,7 +6692,7 @@ end
 Market.core = {
     Print = Print, Median = Median, AddSample = AddSample, GetInfo = GetInfo, DisplayName = DisplayName,
     PlayerLevel = PlayerLevel, ProfileOf = ProfileOf, BuildWeights = BuildWeights, Score = Score,
-    StatsOfLink = StatsOfLink, EquippedScore = EquippedScore, UpgradeContext = UpgradeContext,
+    StatsOfLink = StatsOfLink, EquippedScore = EquippedScore, UpgradeContext = UpgradeContext, CanUse = CanUse,
     Deposit = Deposit, SellTime = SellTime, deals = deals,
     RefreshUI = function(...) return RefreshUI(...) end,
     QueueEvaluate = function(...) return QueueEvaluate(...) end,

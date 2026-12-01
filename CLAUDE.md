@@ -186,6 +186,12 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 
 ### GoldFlip.lua – Upgrades
 - `EvaluateUpgrade`, `EquippedScore` und `UpgradeContext` (Feld `strict` = Waffen laut Build).
+- **Platzwahl mit Obergrenze (ab 1.34):** `Market.CompareEquipped(ctx, stats, loc, itemID, score, ohScore)`
+  rechnet jede Tauschmöglichkeit (beide Ring-/Schmuckplätze, bei Beidhändigkeit Haupt- und Nebenhand,
+  sonst die von `EquippedScore`) mit der Obergrenzen-Korrektur (`CapAdjust`: Treffer/Verteidigung über dem
+  Ziel per `ns.TierValue`, `base` = aktueller Wert minus Wert des ersetzten Items) und nimmt den größten
+  Gewinn. Rückgabe `{ score, equipped, gain, label, hand, repl, alts, occupied, capNotes, rawScore }`.
+  Upgrades-Reiter und `GoldFlipAPI.v1.GetUpgrade` nutzen beide diese Funktion (Test: harness59).
 - Ringe und Schmuck werden mit beiden Plätzen verglichen. Verzauberungen getragener Items
   zählen als Verlust beim Tausch. „Charakter insgesamt“ (`charPct`) gibt die realistische
   Verbesserung an.
@@ -315,7 +321,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..58`.
+  Run-Skripten erweitern; dort steht jeweils `4..59`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

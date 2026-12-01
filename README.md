@@ -92,7 +92,12 @@ api.GetRhythm(item)
 -- { cheapAt, cheapPct, expensiveAt, expensivePct, spreadPct, nowPct, preliminary, hourDays, weekdayWeeks }
 
 api.GetUpgrade(itemLink)
--- { score, equipped, gain, gainPct, slot, class, spec, profile } für die Auswahl im Upgrades-Tab
+-- { score, usable, own, equipped, gain, gainPct, slot, hand, caps, effectLost, unsure, loading,
+--   class, spec, profile }: gerechnet wie im Upgrades-Tab (Klasse/Spec/Spielweise dort). usable = die
+--   Klasse kann es tragen und die Stufe reicht. Platz (Ring 1/2, Haupt-/Nebenhand) mit Obergrenzen
+--   gewählt, caps nennt sie ({ stat, current, target, item, useful }). Ist dort eine andere Klasse als
+--   deine gewählt (own = false), gibt es nur score, keinen Vergleich. loading = getragene Items noch
+--   nicht geladen, später nochmal fragen.
 
 api.RegisterCallback(function(event, mode, kind)
   -- event "SCAN_FINISHED", mode "market" | "upgrade", kind "browse" | "replicate"

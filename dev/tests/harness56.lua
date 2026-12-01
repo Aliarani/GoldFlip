@@ -103,4 +103,26 @@ vs.plus.scripts.OnClick(vs.plus); run(1)
 assert(d.settings.minVendorProfit == 1600, "+ geht einen Silberschritt weiter")
 vs:SetActual(9900); vs.plus.scripts.OnClick(vs.plus); run(1)
 assert(d.settings.minVendorProfit == 10000, "nach 99 Silber kommt 1 Gold")
+
+-- Im Spiel liefert ein Regler vor dem ersten SetValue 0 (nicht nil), und OnSizeChanged kommt schon
+-- beim ersten Anzeigen der Einstellungen, vor Sync. Das darf nicht abstürzen (1.34-Test:
+-- "attempt to compare nil with number" in fmt).
+local checked = 0
+for _, f in ipairs(allFrames) do
+  local sl = rawget(f, "opts") and rawget(f, "slider")
+  if sl then
+    local o = f.opts
+    rawset(sl, "val", 0)
+    sl.scripts.OnSizeChanged(sl)
+    assert(f.valueText.text == o.fmt(o.steps[1]), "Stufe 1 statt nil: " .. o.label)
+    rawset(sl, "val", 0); f.minus.scripts.OnClick(f.minus)
+    rawset(sl, "val", 0); f.plus.scripts.OnClick(f.plus)
+    checked = checked + 1
+  end
+end
+print("Regler mit Wert 0 geprüft:", checked)
+assert(checked >= 10, "alle Regler der Einstellungen")
+local fresh = ns.T.StepSlider(CreateFrame("Frame", nil), { label = "x", steps = { 5, 10 },
+  fmt = function(v) return v .. " Stk." end, get = function() return 5 end, set = function() end })
+assert(fresh.slider:GetValue() == 1, "ein neuer Regler steht auf Stufe 1, nicht auf 0")
 print("ALLE SCHNITTSTELLEN-TESTS OK")

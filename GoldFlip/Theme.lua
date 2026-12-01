@@ -517,6 +517,9 @@ function T.StepSlider(parent, o)
     s:SetPoint("BOTTOMLEFT", holder.minus, "BOTTOMRIGHT", 8, 0)
     s:SetPoint("BOTTOMRIGHT", holder.plus, "BOTTOMLEFT", -8, 0)
     s:SetMinMaxValues(1, n)
+    -- WoW liefert vor dem ersten SetValue 0 (nicht nil); OnSizeChanged kann schon beim ersten
+    -- Anzeigen kommen, bevor Sync die echten Werte setzt. Noch ohne OnValueChanged: ändert nichts.
+    s:SetValue(1)
     s:SetValueStep(1)
     if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
     s:EnableMouseWheel(true)
@@ -554,6 +557,7 @@ function T.StepSlider(parent, o)
         return best
     end
     local function UpdateVisual(i)
+        if not i or i < 1 then i = 1 elseif i > n then i = n end -- nie eine Stufe außerhalb der Liste
         holder.valueText:SetText(o.fmt(steps[i]))
         local w = s:GetWidth() or 0
         local frac = n > 1 and (i - 1) / (n - 1) or 0

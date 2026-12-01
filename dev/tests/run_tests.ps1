@@ -11,7 +11,7 @@ if (-not $lua) {
   }
 }
 if (-not $lua) { Write-Host "Kein Lua gefunden. Z. B. installieren mit: winget install DEVCOM.Lua"; exit 2 }
-$names = @("harness3b") + (4..58 | ForEach-Object { "harness$_" })
+$names = @("harness3b") + (4..59 | ForEach-Object { "harness$_" })
 $fail = 0
 Push-Location $here
 foreach ($n in $names) {

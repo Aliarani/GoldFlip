@@ -17,6 +17,13 @@ ns.CHANGELOG = {
             .. "doppelt so groß und das Ausloggen langsamer. Bei Bedarf: Einstellungen > Allgemein > Schnittstelle "
             .. "oder einmalig /gf export.",
         "Fehler behoben: Im Export fehlten Handwerk, Verkaufen und eigene Auktionen.",
+        "Upgrades: Bei Ringen, Schmuck und Einhandwaffen (Haupt- oder Nebenhand) wählt GoldFlip den Platz jetzt "
+            .. "erst, nachdem Treffer und Verteidigung über dem Ziel abgezogen sind. Ein Ring mit verschwendetem "
+            .. "Treffer wird dadurch richtig als der schwächere erkannt; vorher fielen solche Upgrades weg.",
+        "Schnittstelle: GoldFlipAPI.v1.GetUpgrade rechnet jetzt genau wie der Upgrades-Reiter (Obergrenzen, "
+            .. "Nebenhand, Effekte) und meldet zusätzlich, ob das Item tragbar ist.",
+        "Fehler behoben: Beim ersten Öffnen der Einstellungen meldeten die Regler Lua-Fehler "
+            .. "(\"attempt to compare nil with number\", sichtbar z. B. mit BugSack).",
     } },
     { version = "1.33.0", items = {
         "Vendor-Flips: neuer Regler \"Vendor-Flips anzeigen ab\" (Einstellungen > Flips) mit feinen Schritten: "
