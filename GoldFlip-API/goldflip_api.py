@@ -209,7 +209,8 @@ class ExportStore:
                     export = parsed.get("GoldFlipExport")
                     if not isinstance(export, dict):
                         self._data, self._error = None, ("GoldFlipExport fehlt in der Datei. In WoW: Einstellungen > "
-                                                         "Allgemein > Schnittstelle aktivieren, dann /reload.")
+                                                         "Allgemein > Schnittstelle einschalten (oder einmalig "
+                                                         "/gf export), dann /reload.")
                     else:
                         self._data, self._error = export, None
                 except (LuaParseError, OSError) as e:

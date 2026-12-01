@@ -14,3 +14,7 @@ Specs.lua
 Ledger.lua
 Changelog.lua
 GoldFlip.lua
+Coverage.lua
+Fights.lua
+Api.lua
+Guild.lua

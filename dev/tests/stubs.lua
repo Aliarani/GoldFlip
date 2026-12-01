@@ -130,3 +130,25 @@ function buttonByText(pat) for _, f in ipairs(allFrames) do local t = rawget(f, 
 
 
 function TabsByID(F) local o = {} for _, b in ipairs(F.tabs) do o[b.tab.id] = b end return o end
+
+-- Addon-Dateien in der Reihenfolge der TOC (Namen ohne .lua), z. B. ipairs(tocFiles()) in den Tests
+function tocFiles(dir)
+  dir = dir or arg[1]
+  local out = {}
+  for line in io.lines(dir .. "/GoldFlip.toc") do
+    local f = string.match(line, "^([%w_]+)%.lua%s*$")
+    if f then out[#out + 1] = f end
+  end
+  return out
+end
+
+-- GoldFlip.lua und alle Dateien danach als ein Aufruf (für Tests, die die Hauptdatei mehrfach laden)
+function mainChunk(dir)
+  dir = dir or arg[1]
+  local chunks, started = {}, false
+  for _, f in ipairs(tocFiles(dir)) do
+    if f == "GoldFlip" then started = true end
+    if started then chunks[#chunks + 1] = assert(loadfile(dir .. "/" .. f .. ".lua")) end
+  end
+  return function(...) for _, c in ipairs(chunks) do c(...) end end
+end

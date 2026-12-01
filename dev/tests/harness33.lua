@@ -70,7 +70,7 @@ local ns = {}
 assert(loadfile(arg[1] .. "/Theme.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Specs.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Ledger.lua"))("GoldFlip", ns)
-assert(loadfile(arg[1] .. "/GoldFlip.lua"))("GoldFlip", ns)
+mainChunk(arg[1])("GoldFlip", ns)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 assert(d.upgrade.class == "PALADIN" and d.upgrade.spec == "PROT", "Spec: " .. tostring(d.upgrade.spec))
@@ -260,6 +260,8 @@ print("Helm: Krit", hp.crit, "Block", hp.block)
 assert(math.abs((hp.crit or 0) - 1) < 0.001, "14 Krit-Wertung = 1 %")
 assert(hp.block == 2, "kleine Werte bleiben Prozent")
 C_Item.GetItemStats = rs
+assert(not ns.Market.WriteExport(), "Export ist standardmäßig aus")
+GoldFlipDB.settings.apiExport = true -- wer den REST-Server nutzt, schaltet ihn ein
 assert(ns.Market.WriteExport(), "Export")
 local r = GoldFlipExport.realms[GoldFlipExport.lastRealm]
 assert(#r.deals.upgrades > 0 and r.deals.upgrades[1].statParts, "Upgrades im Export")

@@ -14,7 +14,7 @@ C_Container.GetContainerItemInfo = function(b, s)
   return { itemID = e[1], stackCount = e[3] or 1, hyperlink = "|Hitem:" .. e[1] .. "|h[" .. e[2] .. "]|h" }
 end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 local d
 -- Käufe vor dem Login: Umhang (angezogen), Gürtel (angezogen), Signet (in der Tasche), Erz x5 (Tasche)
 fire("ADDON_LOADED", "GoldFlip")

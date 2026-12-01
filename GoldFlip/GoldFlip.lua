@@ -36,7 +36,7 @@ local DEFAULTS = {
     buildWeapons    = true,  -- Upgrades: nur Waffen/Nebenhand, die der Build der Spec vorsieht
     topDeals        = true,  -- Upgrades: starke Verbesserung fast zum Händlerpreis hervorheben
     topFirst        = true,  -- Upgrades: Top-Deals immer oben, egal wie sortiert ist
-    apiExport       = true,  -- Schnittstelle: Export für den GoldFlip-API-Server beim Ausloggen/Reload
+    apiExport       = false, -- Schnittstelle: Export für den GoldFlip-API-Server bei jedem Ausloggen/Reload
     guildShare      = true,  -- Gilde: eigene Scans anbieten und Scans der Gilde annehmen
     guildAuto       = true,  -- Gilde: neue Scans automatisch holen, wenn sie neuer sind als die eigenen
     guildNotify     = true,  -- Gilde: Hinweis im Chat bei geteilten und übernommenen Scans
@@ -71,7 +71,17 @@ local ahButton       -- Button am Auktionshaus-Fenster
 local statsCache = {}
 local VIEWS = {}  -- eigenständige Ansichten (Verkaufen, Handwerk), weiter unten gefüllt
 local Market = {} -- Marktpreise und eigene Auktionen, weiter unten gefüllt
-ns.Market = Market -- auch für Tests erreichbar
+ns.Market = Market -- auch für Tests und die ausgelagerten Dateien erreichbar
+-- db und ui für die ausgelagerten Dateien (Coverage.lua, Fights.lua, Api.lua, Guild.lua):
+-- Market.Bind(fn) ruft fn(db, ui) sofort und nach jeder Änderung (Market.ShareState) wieder auf.
+Market.binders = {}
+function Market.Bind(fn)
+    Market.binders[#Market.binders + 1] = fn
+    fn(db, ui)
+end
+function Market.ShareState()
+    for _, fn in ipairs(Market.binders) do fn(db, ui) end
+end
 Market.medCache = setmetatable({}, { __mode = "k" }) -- Median je Preisreihe
 Market.seasonCache = {}  -- Tageszeit-Faktor je Item und Stunde
 Market.depositMiss = {}  -- Items ohne Rohstoff-Einstellgebühr (nicht jedes Mal neu fragen)
@@ -944,6 +954,7 @@ local function InitDB()
     local fresh = type(GoldFlipDB) ~= "table"
     if fresh then GoldFlipDB = {} end
     db = GoldFlipDB
+    Market.ShareState()
     if type(db.settings) ~= "table" then db.settings = {} end
     for k, v in pairs(DEFAULTS) do
         if db.settings[k] == nil then db.settings[k] = v end
@@ -984,6 +995,18 @@ local function InitDB()
     end
     if moved > 0 then
         notes[#notes + 1] = string.format("Rhythmus-Daten von %d Items in die eigene Datei übernommen.", moved)
+    end
+    -- Export für die REST-Schnittstelle nur noch auf Wunsch (ab 1.34; er verdoppelte die Datei)
+    if not db.exportOptIn then
+        db.exportOptIn = true
+        if db.settings.apiExport then
+            db.settings.apiExport = false
+            if type(GoldFlipExport) == "table" then
+                notes[#notes + 1] = "Der Export für die REST-Schnittstelle ist jetzt aus: Er machte die gespeicherte "
+                    .. "Datei etwa doppelt so groß und das Ausloggen langsamer. Wer den GoldFlip-API-Server nutzt: "
+                    .. "Einstellungen > Allgemein > Schnittstelle oder einmalig /gf export."
+            end
+        end
     end
     if oldRhythm > 0 then
         notes[#notes + 1] = string.format("Der Rhythmus rechnet jetzt genauer (Uhrzeiten werden am selben Tag "
@@ -1441,7 +1464,9 @@ local function Evaluate(mode)
                         if expected > ap * (exact and 2 or 3) then expected, apCap = ap, true end
                     end
                 end
-                -- Einstellgebühr, ggf. mehrfach, wenn das Item lange braucht, bis es weggeht
+                -- Einstellgebühr (ggf. mehrfach, wenn das Item lange braucht) und Verkaufsdauer nur für
+                -- echte Kandidaten: bei 30.000 Items spart das den Großteil der Auswertung
+                if e.price <= expected * (1 - s.discount) then
                 local vendorPrice = e.sell
                 if vendorPrice == nil then vendorPrice = select(4, GetInfo(e.itemID)) end
                 local dep = Deposit(e.itemID, vendorPrice)
@@ -1450,7 +1475,7 @@ local function Evaluate(mode)
                 if days then listings = math.max(1, math.min(5, math.ceil(days / 2))) end
                 local profit = expected * (1 - s.ahCut) - e.price - dep * listings
                 local tooSlow = s.minSales > 0 and rate and rate < s.minSales
-                if e.price <= expected * (1 - s.discount) and profit >= s.minProfit and not tooSlow then
+                if profit >= s.minProfit and not tooSlow then
                     AddDeal({
                         kind = "SNIPE", itemID = e.itemID, key = e.key, ilvl = e.ilvl,
                         price = e.price, target = expected, profit = profit, qty = e.qty,
@@ -1460,6 +1485,7 @@ local function Evaluate(mode)
                         slow = days and days > 7 or false,
                         overBudget = budgetFree and e.price > budgetFree or false,
                     })
+                end
                 end
             end
 
@@ -1513,70 +1539,102 @@ Market.QueueEvaluate = QueueEvaluate
 -- preview: Zwischenstand während des Scans, wird nicht aufgezeichnet.
 -- Im Dauerscan fließt höchstens alle 30 Minuten ein Scan in Verlauf und Muster ein,
 -- sonst würden ein paar Minuten Daten den Median bestimmen.
-local function StoreResults(results, mode, complete, preview)
-    local list = {}
-    local seen = {}
-    -- Rhythmus, Tagespreise, Verkaufsrate und Abdeckung haben eigene Mindestabstände (20 Min.)
-    -- und zählen bei jedem fertigen Scan, auch im Dauerscan. Nur der Median-Verlauf nimmt im
-    -- Dauerscan höchstens alle 30 Minuten einen Wert auf, sonst bestimmen ihn ein paar Minuten.
-    local record = mode == "MARKET" and not preview
-    local recordHist = record and (not scan.auto or time() - (db.lastRecordAt or 0) >= 1800)
-    local hourStamp = math.floor(time() / 3600)
-    for _, r in ipairs(results) do
-        local itemKey = r.itemKey
-        local price = r.minPrice
-        if itemKey and itemKey.itemID and price and price > 0 then
-            local key = ItemKeyString(itemKey)
-            local e = {
-                itemID = itemKey.itemID, key = key, price = price,
-                qty = r.totalQuantity or 0, ilvl = itemKey.itemLevel,
-                suffix = itemKey.itemSuffix,
-            }
-            if mode == "MARKET" then
-                local h = db.history[key]
-                e.samples = h and #h or 0
-                e.med = h and Median(h) or nil
-                -- Median der letzten drei Scans: fällt der Markt, hinkt der Gesamt-Median tagelang hinterher
-                if h and #h > 3 then
-                    local a, b, c = h[#h - 2], h[#h - 1], h[#h]
-                    e.recent = a + b + c - math.max(a, b, c) - math.min(a, b, c)
-                end
-                -- Preisverlauf nur aus vollen Markt-Scans, damit er vergleichbar bleibt
-                if recordHist then AddSample(key, price) end
-                if record then ns.L.RecordDaily(db, key, price) end
-                local sc = Market.seasonCache[key]
-                if sc and sc.h == hourStamp then
-                    e.season = sc.f
-                else
-                    e.season = ns.L.SeasonFactor(db, key)
-                    Market.seasonCache[key] = { h = hourStamp, f = e.season }
-                end
-                if record then
-                    if ns.L.RecordSeason(db, key, itemKey.itemID, price, r.totalQuantity or 0) then
-                        Market.seasonCache[key] = nil
+-- Ein fertiger Scan wird in Häppchen gespeichert (Market.StoreBegin/StoreStep/StoreDone, siehe
+-- Market.RunStore), sonst ruckelt das Spiel bei 30.000 Items spürbar. Alle Häppchen nutzen
+-- dieselbe Scan-Zeit; die Liste der Ergebnisse wird erst am Ende ausgetauscht.
+local StoreResults
+do
+    local function Begin(results, mode, complete, preview)
+        local now = time()
+        local record = mode == "MARKET" and not preview
+        return {
+            results = results, mode = mode, complete = complete, preview = preview, i = 1,
+            list = {}, seen = {}, now = now, record = record, auto = scan.auto,
+            -- Rhythmus, Tagespreise, Verkaufsrate und Abdeckung haben eigene Mindestabstände (20 Min.)
+            -- und zählen bei jedem fertigen Scan, auch im Dauerscan. Nur der Median-Verlauf nimmt im
+            -- Dauerscan höchstens alle 30 Minuten einen Wert auf, sonst bestimmen ihn ein paar Minuten.
+            recordHist = record and (not scan.auto or now - (db.lastRecordAt or 0) >= 1800),
+        }
+    end
+
+    -- höchstens `limit` Ergebnisse verarbeiten (ohne Angabe alle übrigen); true, wenn fertig
+    local function Step(job, limit)
+        local results, mode, list, seen, now = job.results, job.mode, job.list, job.seen, job.now
+        local record, recordHist = job.record, job.recordHist
+        local last = #results
+        if limit then last = math.min(last, job.i + limit - 1) end
+        -- Rhythmus-Faktor: gilt eine Stunde lang (false = kein Muster), ohne Tabelle je Item
+        local hourStamp = math.floor(now / 3600)
+        if Market.seasonHour ~= hourStamp then wipe(Market.seasonCache); Market.seasonHour = hourStamp end
+        for idx = job.i, last do
+            local r = results[idx]
+            local itemKey = r.itemKey
+            local price = r.minPrice
+            if itemKey and itemKey.itemID and price and price > 0 then
+                local key = ItemKeyString(itemKey)
+                local e = {
+                    itemID = itemKey.itemID, key = key, price = price,
+                    qty = r.totalQuantity or 0, ilvl = itemKey.itemLevel,
+                    suffix = itemKey.itemSuffix,
+                }
+                if mode == "MARKET" then
+                    local h = db.history[key]
+                    e.samples = h and #h or 0
+                    e.med = h and Median(h) or nil
+                    -- Median der letzten drei Scans: fällt der Markt, hinkt der Gesamt-Median tagelang hinterher
+                    if h and #h > 3 then
+                        local a, b, c = h[#h - 2], h[#h - 1], h[#h]
+                        e.recent = a + b + c - math.max(a, b, c) - math.min(a, b, c)
                     end
-                    seen[key] = (seen[key] or 0) + (r.totalQuantity or 0)
+                    -- Preisverlauf nur aus vollen Markt-Scans, damit er vergleichbar bleibt
+                    if recordHist then AddSample(key, price) end
+                    if record then ns.L.RecordDaily(db, key, price, now) end
+                    local sc = Market.seasonCache[key]
+                    if sc == nil then
+                        sc = ns.L.SeasonFactor(db, key, now) or false
+                        Market.seasonCache[key] = sc
+                    end
+                    e.season = sc or nil
+                    if record then
+                        if ns.L.RecordSeason(db, key, itemKey.itemID, price, r.totalQuantity or 0, now) then
+                            Market.seasonCache[key] = nil
+                        end
+                        seen[key] = (seen[key] or 0) + (r.totalQuantity or 0)
+                    end
                 end
+                list[#list + 1] = e
             end
-            list[#list + 1] = e
         end
+        job.i = last + 1
+        return job.i > #results
     end
-    if record then
-        ns.L.RecordVelocity(db, seen, complete)
-        ns.L.RecordCoverage(db)
-        db.lastScanAt = time()
-    end
-    if recordHist then db.lastRecordAt = time() end
-    if preview then
-        -- Noch nicht gesehene Items behalten ihren alten Stand, bis der Scan fertig ist
-        local have = {}
-        for _, e in ipairs(list) do have[e.key] = true end
-        for _, e in ipairs(lastScan[mode] or {}) do
-            if not have[e.key] then list[#list + 1] = e end
+
+    local function Done(job)
+        local list, mode = job.list, job.mode
+        if job.record then
+            ns.L.RecordVelocity(db, job.seen, job.complete, job.now)
+            ns.L.RecordCoverage(db, job.now)
+            db.lastScanAt = job.now
         end
+        if job.recordHist then db.lastRecordAt = job.now end
+        if job.preview then
+            -- Noch nicht gesehene Items behalten ihren alten Stand, bis der Scan fertig ist
+            local have = {}
+            for _, e in ipairs(list) do have[e.key] = true end
+            for _, e in ipairs(lastScan[mode] or {}) do
+                if not have[e.key] then list[#list + 1] = e end
+            end
+        end
+        lastScan[mode] = list
+        return #list, job.recordHist
     end
-    lastScan[mode] = list
-    return #list, recordHist
+
+    StoreResults = function(results, mode, complete, preview)
+        local job = Begin(results, mode, complete, preview)
+        Step(job)
+        return Done(job)
+    end
+    Market.StoreBegin, Market.StoreStep, Market.StoreDone = Begin, Step, Done
 end
 
 local function SetStatus(text)
@@ -1642,16 +1700,23 @@ local function BuildBrowseQuery(mode)
     return query
 end
 
-local function FinishScanBody(partial)
-    if not scan.active then return end
-    scan.active = false
-    local mode = scan.mode
-    local rep = scan.kind == "REPLICATE"
-    local res = scan.results or (not rep and C_AuctionHouse.GetBrowseResults()) or {}
-    local n = StoreResults(res, mode, not partial)
-    scan.results, scan.acc = nil, nil
+-- Ein Fehler beim Auswerten darf den Scan nicht hängen lassen; er wird gemeldet
+function Market.ScanFailed(err)
+    scan.active, scan.results, scan.acc, scan.job = false, nil, nil, nil
+    db.lastScanInfo = { t = time(), kind = scan.kind == "REPLICATE" and "Komplett-Scan" or "Scan",
+                        state = "Fehler: " .. tostring(err) }
+    Print("|cffff6060Fehler beim Auswerten des Scans:|r " .. tostring(err))
+    Print("Schick mir gern einen Screenshot dieser Meldung.")
+    SetStatus("|cffff6060Scan-Auswertung fehlgeschlagen (Details im Chat).|r")
+    RefreshUI()
+end
+
+-- Rest der Auswertung, sobald alle Items gespeichert sind
+function Market.FinishScanTail(job)
+    local mode, rep, partial = job.mode, job.rep, job.partial
+    local n = Market.StoreDone(job)
     wipe(Market.countCache)
-    if mode == "UPGRADE" then upgradeScanMeta = scan.meta end
+    if mode == "UPGRADE" then upgradeScanMeta = job.meta end
     alertsEnabled = true
     local missing = Evaluate(mode)
     alertsEnabled = false
@@ -1662,14 +1727,14 @@ local function FinishScanBody(partial)
     end
     local msg
     if rep then
-        msg = string.format("Komplett-Scan: %d Items aus %d Auktionen: %s.", n, scan.repCount or 0, DealSummary(mode))
+        msg = string.format("Komplett-Scan: %d Items aus %d Auktionen: %s.", n, job.repCount or 0, DealSummary(mode))
     else
         msg = string.format("%d Items gescannt: %s%s.", n, DealSummary(mode), partial and " (unvollständig)" or "")
     end
     if scan.loop and not scan.paused then
         Market.ScheduleLoop()
         SetStatus(string.format("%s  ·  Dauerscan: nächster Scan in %d s", msg, db.settings.loopPause))
-        if not scan.auto then Print(msg) end
+        if not job.auto then Print(msg) end
     else
         Print(msg)
         SetStatus(msg)
@@ -1680,7 +1745,7 @@ local function FinishScanBody(partial)
         Market.FireCallbacks("SCAN_FINISHED", mode == "UPGRADE" and "upgrade" or "market", rep and "replicate" or "browse")
     end
     if mode == "MARKET" and not partial and Market.GuildArchive then
-        local ok, err = pcall(Market.GuildArchive, res, rep)
+        local ok, err = pcall(Market.GuildArchive, job.results, rep)
         if not ok then Print("Gilde: Scan konnte nicht archiviert werden: " .. tostring(err)) end
     end
     if missing > 0 then
@@ -1688,18 +1753,57 @@ local function FinishScanBody(partial)
     end
 end
 
--- Ein Fehler beim Auswerten darf den Scan nicht hängen lassen; er wird gemeldet
+-- Häppchenweise speichern: höchstens etwa 8 ms pro Bild (ohne Zeitmessung 2000 Items), der Rest
+-- folgt im nächsten Bild. Kleine Scans sind sofort fertig.
+function Market.RunStore(job)
+    if scan.job ~= job then return end -- schon fertig (Market.FlushStore)
+    local ok, err = pcall(function()
+        local done
+        if debugprofilestop then
+            local stop = debugprofilestop() + 8
+            repeat done = Market.StoreStep(job, 250) until done or debugprofilestop() >= stop
+        else
+            done = Market.StoreStep(job, 2000)
+        end
+        if done then
+            scan.job = nil
+            Market.FinishScanTail(job)
+        else
+            SetStatus(string.format("Werte den Scan aus ... %d %%", math.floor((job.i - 1) / #job.results * 100)))
+            C_Timer.After(0, function() Market.RunStore(job) end)
+        end
+    end)
+    if not ok then Market.ScanFailed(err) end
+end
+
+-- Laufende Auswertung sofort zu Ende bringen: vor einem neuen Scan, beim Ausloggen, vor dem Export
+-- und bevor Gildendaten dazukommen. So wird nie etwas nur halb gespeichert.
+function Market.FlushStore()
+    local job = scan.job
+    if not job then return end
+    local ok, err = pcall(function()
+        Market.StoreStep(job)
+        scan.job = nil
+        Market.FinishScanTail(job)
+    end)
+    if not ok then Market.ScanFailed(err) end
+end
+
+local function FinishScanBody(partial)
+    if not scan.active then return end
+    scan.active = false
+    local rep = scan.kind == "REPLICATE"
+    local res = scan.results or (not rep and C_AuctionHouse.GetBrowseResults()) or {}
+    scan.results, scan.acc = nil, nil
+    local job = Market.StoreBegin(res, scan.mode, not partial)
+    job.partial, job.rep, job.meta, job.repCount = partial, rep, scan.meta, scan.repCount
+    scan.job = job
+    Market.RunStore(job)
+end
+
 local function FinishScan(partial)
     local ok, err = pcall(FinishScanBody, partial)
-    if not ok then
-        scan.active, scan.results, scan.acc = false, nil, nil
-        db.lastScanInfo = { t = time(), kind = scan.kind == "REPLICATE" and "Komplett-Scan" or "Scan",
-                            state = "Fehler: " .. tostring(err) }
-        Print("|cffff6060Fehler beim Auswerten des Scans:|r " .. tostring(err))
-        Print("Schick mir gern einen Screenshot dieser Meldung.")
-        SetStatus("|cffff6060Scan-Auswertung fehlgeschlagen (Details im Chat).|r")
-        RefreshUI()
-    end
+    if not ok then Market.ScanFailed(err) end
 end
 
 local function WhenReady(fn)
@@ -1746,6 +1850,7 @@ end
 -- auto: vom Dauerscan gestartet; passive: Komplett-Scan eines anderen Addons mitlesen
 local function StartScan(mode, auto, passive)
     mode = mode or "MARKET"
+    Market.FlushStore() -- den vorigen Scan erst fertig speichern
     if not ahOpen then
         SetStatus("|cffff6060Öffne zuerst das Auktionshaus.|r")
         Print("Öffne zuerst das Auktionshaus.")
@@ -1958,6 +2063,7 @@ local function SetupResetPopup()
         button1 = "Löschen",
         button2 = "Abbrechen",
         OnAccept = function()
+            Market.FlushStore()
             wipe(db.history)
             for _, e in ipairs(lastScan.MARKET) do e.med = nil; e.samples = 0 end
             lastScan.instant = nil
@@ -2262,9 +2368,10 @@ local function CreateSettings(parent)
     EndCard()
 
     Card("Schnittstelle")
-    f.apiToggle = Toggle("Export für die REST-Schnittstelle", "Schreibt alle ermittelten Daten gegliedert nach "
-        .. "GoldFlipExport (SavedVariables\\GoldFlip.lua) bei /reload und beim Ausloggen. Der GoldFlip-API-Server "
-        .. "stellt sie dann als REST bereit. /gf export bereitet ihn sofort vor.", "apiExport")
+    f.apiToggle = Toggle("Export für die REST-Schnittstelle", "Schreibt bei jedem /reload und Ausloggen alle "
+        .. "ermittelten Daten gegliedert nach GoldFlipExport (SavedVariables\\GoldFlip.lua). Der GoldFlip-API-Server "
+        .. "stellt sie dann als REST bereit. Nur dafür nötig: Der Export macht die Datei etwa doppelt so groß und "
+        .. "das Ausloggen langsamer. Ohne Schalter erzeugt /gf export ihn einmalig.", "apiExport")
     EndCard()
 
     Card("Gilde", "Scans mit der Gilde teilen: Wer GoldFlip hat, bekommt eure Scans (Handwerkswaren, Verbrauchsgüter, "
@@ -4744,6 +4851,8 @@ VIEWS.CRAFT = {
     end,
 }
 
+-- für Export und Schnittstelle (dort sind die Locals dieses Blocks nicht sichtbar)
+Market.CraftRows, Market.StockRows, Market.OwnRows = CraftRows, StockRows, OwnRows
 end
 
 do -- Merkliste und Scan-Abdeckung
@@ -4897,7 +5006,8 @@ end
 
 -- Prüft die Merkliste gegen die aktuellen Preise; meldet neue Treffer aus dem letzten Scan
 function Market.CheckWatch(alert)
-    if not (db and db.watch) then return 0 end
+    -- leere Merkliste: den Preisindex (alle Items) gar nicht erst aufbauen
+    if not (db and db.watch) or not next(db.watch) then return 0 end
     local idx = Market.Index()
     local hits, fresh = 0, 0
     for _, w in pairs(db.watch) do
@@ -5012,296 +5122,6 @@ VIEWS.WATCH = {
 function Market.View()
     if currentTab == "LOG" and db.logFilter.kind == "WATCH" then return VIEWS.WATCH end
     return VIEWS[currentTab]
-end
-
----------------------------------------------------------------------------
--- Scan-Abdeckung: Wochentag x Stunde
----------------------------------------------------------------------------
-
-local COVER_DAYS = { 1, 2, 3, 4, 5, 6, 0 } -- Mo bis So
-
-function Market.CreateCoverage(f)
-    local o = CreateFrame("Frame", nil, f)
-    o:SetPoint("TOPLEFT", PAD, -170)
-    o:SetPoint("RIGHT", f, "RIGHT", -PAD, 0)
-    o:SetHeight(144)
-    T.Panel(o, C.panel)
-    o.title = T.Text(o, 12, C.text)
-    o.title:SetPoint("TOPLEFT", 10, -8)
-    o.title:SetPoint("RIGHT", o, "RIGHT", -10, 0)
-    o.title:SetWordWrap(false)
-    local cellW = math.floor((FRAME_W - 2 * PAD - 60) / 24)
-    local cellH = 10
-    o.cells = {}
-    o.dayLabels = {}
-    for i, w in ipairs(COVER_DAYS) do
-        local y = -26 - (i - 1) * cellH
-        local lbl = T.Text(o, 9, C.muted)
-        lbl:SetPoint("TOPLEFT", 12, y + 1)
-        lbl:SetText(ns.L.WEEKDAYS_SHORT[w])
-        o.dayLabels[w] = lbl
-        for h = 0, 23 do
-            local cell = CreateFrame("Frame", nil, o)
-            cell:SetSize(cellW - 2, cellH - 2)
-            cell:SetPoint("TOPLEFT", 40 + h * cellW, y)
-            cell.tex = cell:CreateTexture(nil, "ARTWORK")
-            cell.tex:SetAllPoints()
-            -- violetter Punkt: Scan aus der Gilde in dieser Stunde
-            cell.dot = cell:CreateTexture(nil, "OVERLAY")
-            cell.dot:SetSize(4, 4)
-            cell.dot:SetPoint("TOPRIGHT", -1, -1)
-            cell.dot:SetColorTexture(0.75, 0.45, 1, 1)
-            cell.dot:Hide()
-            cell.w, cell.h = w, h
-            cell:EnableMouse(true)
-            cell:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine(string.format("%s, %02d-%02d Uhr", ns.L.WEEKDAYS_SHORT[self.w], self.h, (self.h + 1) % 24), 1, 1, 1)
-                local n = self.n or 0
-                if n > 0 then
-                    GameTooltip:AddLine(n == 1 and "1 Scan" or (n .. " Scans"), C.teal[1], C.teal[2], C.teal[3])
-                else
-                    GameTooltip:AddLine("Noch nie gescannt", C.muted[1], C.muted[2], C.muted[3])
-                end
-                if (self.shared or 0) > 0 then
-                    GameTooltip:AddLine(self.shared == 1 and "1 Scan aus der Gilde" or (self.shared .. " Scans aus der Gilde"),
-                        0.75, 0.45, 1)
-                end
-                local pr = Market.rhythmProgress
-                if pr and pr.hourOk[self.h] then
-                    GameTooltip:AddLine(string.format("%02d Uhr zählt schon für den Rhythmus.", self.h), 0.4, 0.85, 0.4, true)
-                elseif pr and pr.hourOnce[self.h] then
-                    GameTooltip:AddLine(string.format("%02d Uhr erst an einem Tag gescannt: an einem anderen Tag "
-                        .. "nochmal scannen, dann zählt die Uhrzeit.", self.h), 1, 0.82, 0.2, true)
-                end
-                GameTooltip:Show()
-            end)
-            cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
-            o.cells[#o.cells + 1] = cell
-        end
-    end
-    -- Streifen unter jeder Spalte: grün = Uhrzeit zählt, gelb = erst ein Tag (nochmal scannen lohnt)
-    local markY = -26 - 7 * cellH - 1
-    o.marks = {}
-    for h = 0, 23 do
-        local m = o:CreateTexture(nil, "ARTWORK")
-        m:SetSize(cellW - 2, 3)
-        m:SetPoint("TOPLEFT", 40 + h * cellW, markY)
-        m:Hide()
-        o.marks[h] = m
-    end
-    for h = 0, 23, 3 do
-        local lbl = T.Text(o, 9, C.muted)
-        lbl:SetPoint("TOPLEFT", 40 + h * cellW, markY - 5)
-        lbl:SetText(string.format("%02d", h))
-    end
-    -- Status-Kästchen: rot mit X = zu wenig Daten, grün mit OK = genug; Maus drüber zeigt, was fehlt
-    local badge = CreateFrame("Frame", nil, o)
-    badge:SetSize(26, 14)
-    badge:SetPoint("TOPLEFT", 12, markY - 17)
-    badge.bg = badge:CreateTexture(nil, "ARTWORK")
-    badge.bg:SetAllPoints()
-    badge.label = T.Text(badge, 10, C.text)
-    badge.label:SetPoint("CENTER", 0, 0)
-    badge:EnableMouse(true)
-    badge:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        for _, l in ipairs(Market.rhythmTip or {}) do
-            if l == "" or l[1] == "" then
-                GameTooltip:AddLine(" ")
-            else
-                GameTooltip:AddLine(l[1], l[2][1], l[2][2], l[2][3], true)
-            end
-        end
-        GameTooltip:Show()
-    end)
-    badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    o.badge = badge
-    -- Zwei Zeilen: Status (neben dem Kästchen) und Legende der Streifen
-    o.hintH = T.Text(o, 10, C.text)
-    o.hintH:SetPoint("LEFT", badge, "RIGHT", 8, 0)
-    o.hintH:SetPoint("RIGHT", o, "RIGHT", -10, 0)
-    o.hintH:SetWordWrap(false)
-    o.hintD = T.Text(o, 10, C.muted)
-    o.hintD:SetPoint("TOPLEFT", 12, markY - 33)
-    o.hintD:SetPoint("RIGHT", o, "RIGHT", -10, 0)
-    o.hintD:SetWordWrap(false)
-    o:Hide()
-    return o
-end
-
--- Hinweistexte zum Rhythmus-Fortschritt (nur Spielzeiten, nie Zeiten, zu denen du nicht online warst)
--- Rückgabe: enough (genug Daten für ein Muster), Statuszeile, Legende, Tooltip-Zeilen
--- ({ text, Farbe } bzw. "" für eine Leerzeile).
--- Leere Rhythmus-Liste: sagen, woran es konkret liegt, statt nur die allgemeine Erklärung
-function Market.RhythmEmptyText()
-    local L = ns.L
-    local pr = L.RhythmProgress(db)
-    local enough = Market.RhythmHints(pr)
-    local function hours(list, word)
-        local o = {}
-        for i, h in ipairs(list) do o[i] = string.format("%d", h) end
-        return L.JoinList(o, word) .. " Uhr"
-    end
-    local out = { "Noch kein Rhythmus erkennbar." }
-    if enough then
-        out[#out + 1] = string.format("%d %s genug Daten, aber der Unterschied zwischen den Zeiten ist nicht "
-            .. "deutlich größer als die übliche Preisschwankung. Dann ist es egal, wann du kaufst oder verkaufst. Mit weiteren Tagen "
-            .. "kann sich das noch ändern.", pr.itemsReady or 0, (pr.itemsReady == 1) and "Item hat" or "Items haben")
-    elseif #pr.playHours == 0 then
-        out[#out + 1] = "Für Handwerksmaterialien und Verbrauchsgüter merkt sich GoldFlip bei jedem Markt-Scan Preis "
-            .. "und Angebot. Scanne an einem Tag zu 2 verschiedenen Uhrzeiten: Nach " .. pr.tendDays .. " solchen Tagen "
-            .. "gibt es eine erste Tendenz, ab " .. pr.hourMin .. " Tagen ist sie geprüft."
-    else
-        out[#out + 1] = "Der Rhythmus vergleicht Uhrzeiten am selben Tag, damit ein teurer oder billiger Tag nicht "
-            .. "als Uhrzeit-Effekt durchgeht. Scanne also an einem Tag zu 2 verschiedenen Uhrzeiten (z. B. mittags "
-            .. "und abends). Nach " .. pr.tendDays .. " solchen Tagen gibt es eine erste Tendenz, ab " .. pr.hourMin
-            .. " Tagen ist sie geprüft und wird mit jedem Tag genauer."
-        local now = {}
-        if pr.pairDays > 0 then
-            now[#now + 1] = string.format("Bisher %d %s mit 2 Uhrzeiten.", pr.pairDays, pr.pairDays == 1 and "Tag" or "Tage")
-        end
-        if pr.todayHours >= 2 then
-            now[#now + 1] = "Heute schon " .. hours(pr.todayList, "und") .. ": zählt ab deinem ersten Scan morgen."
-        elseif pr.todayHours == 1 then
-            now[#now + 1] = "Heute erst um " .. hours(pr.todayList, "und") .. ": scanne heute noch zu einer anderen Uhrzeit."
-        end
-        if #now > 0 then out[#out + 1] = table.concat(now, " ") end
-    end
-    return table.concat(out, "\n\n")
-end
-
-function Market.RhythmHints(pr)
-    local L = ns.L
-    local function hours(list, word)
-        local o = {}
-        for i, h in ipairs(list) do o[i] = string.format("%d", h) end
-        return L.JoinList(o, word) .. " Uhr"
-    end
-    local function days(list)
-        local o = {}
-        for i, w in ipairs(list) do o[i] = L.WEEKDAYS_SHORT[w] end
-        return L.JoinList(o)
-    end
-    -- geprüft werden kann, sobald ein Item selbst 2 Uhrzeiten oder 2 Wochentage hat
-    local spread = #pr.hoursOk >= 2 or #pr.daysOk >= 2
-    local enough = (pr.itemsReady or 0) > 0
-    local status
-    if enough then
-        status = #pr.hoursOk >= 2 and "Genug Daten: Muster werden geprüft und mit jedem Tag genauer."
-            or "Erste Tendenzen möglich. Geprüft ab " .. pr.hourMin .. " Tagen, danach immer genauer."
-    elseif spread then
-        status = "Noch zu wenig Daten: Die Uhrzeiten zählen bei verschiedenen Items. Weiter scannen."
-    elseif #pr.playHours == 0 then
-        status = "Noch keine Scans erfasst."
-    else
-        status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
-    end
-    local legend = string.format("Streifen: grün = Uhrzeit geprüft (%d Tage), gelb = noch zu wenige Tage. Punkt: Gilde.", pr.hourMin)
-
-    local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
-    local tip = {}
-    local function add(text, col) tip[#tip + 1] = { text, col or GREY } end
-    add("Uhrzeiten", WHITE)
-    add("Verglichen werden Uhrzeiten am selben Tag. Nach " .. pr.tendDays .. " Tagen mit derselben Uhrzeit und "
-        .. "einer weiteren gibt es eine erste Tendenz, ab " .. pr.hourMin .. " Tagen ist sie geprüft.")
-    if pr.pairDays > 0 then
-        add(string.format("Tage mit 2 Uhrzeiten bisher: %d", pr.pairDays), pr.pairDays >= pr.hourMin and GREEN or GREY)
-    end
-    if #pr.hoursOk > 0 then add("Geprüft: " .. hours(pr.hoursOk, "und"), GREEN) end
-    -- weitest fortgeschrittene Uhrzeiten, tagsüber zuerst, höchstens 4
-    local cand = {}
-    for _, h in ipairs(pr.hoursOnce) do if (pr.hourDays[h] or 0) > 0 then cand[#cand + 1] = h end end
-    table.sort(cand, function(a, b)
-        local da, db_ = pr.hourDays[a], pr.hourDays[b]
-        if da ~= db_ then return da > db_ end
-        if (a < 7) ~= (b < 7) then return b < 7 end
-        return a < b
-    end)
-    local progress = {}
-    for i = 1, math.min(4, #cand) do
-        progress[i] = string.format("%d Uhr (%d von %d)", cand[i], pr.hourDays[cand[i]], pr.hourMin)
-    end
-    if #progress > 0 then add("Auf dem Weg: " .. table.concat(progress, ", "), YELLOW) end
-    if pr.todayHours >= 2 then
-        add("Heute gescannt: " .. hours(pr.todayList, "und") .. ". Zählt ab deinem ersten Scan morgen.", GREEN)
-    elseif pr.todayHours == 1 then
-        add("Heute erst um " .. hours(pr.todayList, "und") .. ". Scanne heute noch zu einer anderen Uhrzeit.", YELLOW)
-    end
-    if pr.needHours > 0 and #pr.suggest > 0 then
-        add("Gut passen (da warst du schon online):", GREY)
-        for _, h in ipairs(pr.suggest) do add(string.format("    %d Uhr", h), YELLOW) end
-    elseif #pr.playHours == 0 then
-        add("Scanne zu deinen üblichen Spielzeiten, mittags und abends, an mehreren Tagen.", YELLOW)
-    end
-    add("")
-    add("Wochentage", WHITE)
-    add("Ein Tag wird mit den Tagen davor verglichen. Erste Tendenz nach etwa 1 Woche, geprüft nach etwa "
-        .. pr.dayMin .. " Wochen; ein Scan pro Tag reicht.")
-    if #pr.daysOk > 0 then add("Geprüft: " .. days(pr.daysOk), GREEN) end
-    if #pr.daysOnce > 0 then add("Noch zu wenige Wochen: " .. days(pr.daysOnce), YELLOW) end
-    add("")
-    add("Tendenzen erscheinen früh und werden mit jedem Tag genauer. Für Snipes zählt ein Muster erst, wenn es geprüft ist.")
-    return enough, status, legend, tip
-end
-
-function Market.RefreshCoverage(o)
-    local grid, covered, gaps = ns.L.Coverage(db)
-    local max = 1
-    for w = 0, 6 do for h = 0, 23 do if grid[w][h] > max then max = grid[w][h] end end end
-    for _, cell in ipairs(o.cells) do
-        local n = grid[cell.w][cell.h]
-        cell.n = n
-        local sh = db.coverageShared and db.coverageShared[cell.w] and db.coverageShared[cell.w][cell.h] or 0
-        cell.shared = sh
-        if sh > 0 then cell.dot:Show() else cell.dot:Hide() end
-        if n > 0 then
-            cell.tex:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 0.35 + 0.65 * (n / max))
-        else
-            cell.tex:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.6)
-        end
-    end
-    local last = db.coverage and db.coverage.last
-    local lastTxt = last and ("zuletzt erfasst " .. (date("%d.%m.", last) == date("%d.%m.") and "heute" or date("%d.%m.", last))
-        .. date(" %H:%M", last)) or "noch kein Scan erfasst"
-    local text
-    if covered >= 168 then
-        text = string.format("Scan-Abdeckung: alle 168 Stunden  ·  %s", lastTxt)
-    else
-        text = string.format("Scan-Abdeckung: %d von 168 Stunden  ·  %s", covered, lastTxt)
-    end
-    text = text .. T.Hex(C.muted) .. "  ·  " .. (db.realmKey or "?") .. "|r"
-    o.title:SetText(text)
-    -- Fortschritt zum Rhythmus: Spalten markieren, Wochentage einfärben, Hinweise
-    local pr = ns.L.RhythmProgress(db)
-    Market.rhythmProgress = pr
-    for h = 0, 23 do
-        local m = o.marks[h]
-        if pr.hourOk[h] then
-            m:SetColorTexture(0.4, 0.85, 0.4, 0.9); m:Show()
-        elseif pr.hourOnce[h] then
-            m:SetColorTexture(1, 0.82, 0.2, 0.8); m:Show()
-        else
-            m:Hide()
-        end
-    end
-    for w, lbl in pairs(o.dayLabels) do
-        local col = pr.dayOk[w] and { 0.4, 0.85, 0.4 } or (pr.dayOnce[w] and { 1, 0.82, 0.2 }) or C.muted
-        lbl:SetTextColor(col[1], col[2], col[3])
-    end
-    local enough, status, legend, tip = Market.RhythmHints(pr)
-    Market.rhythmTip, Market.rhythmEnough = tip, enough
-    if enough then
-        o.badge.bg:SetColorTexture(0.2, 0.55, 0.25, 0.95)
-        o.badge.label:SetText("OK")
-    else
-        o.badge.bg:SetColorTexture(0.75, 0.15, 0.15, 0.95)
-        o.badge.label:SetText("X")
-    end
-    o.hintH:SetText(status)
-    o.hintD:SetText(legend)
-    o.covered, o.gaps = covered, gaps
-    return covered, gaps
 end
 
 end
@@ -5759,6 +5579,7 @@ function Market.ResumeScan()
 end
 
 function Market.ClearResults()
+    Market.FlushStore()
     local m = currentTab == "UPGRADE" and "UPGRADE" or "MARKET"
     if scan.active and scan.mode == m then AbortScan("Liste geleert") end
     if scan.paused and scan.pausedMode == m then scan.paused = false end
@@ -6803,414 +6624,20 @@ end
 
 
 ---------------------------------------------------------------------------
--- Schnittstelle: alle ermittelten Daten als sauber gegliederter Export
+-- Bausteine für die ausgelagerten Dateien (Coverage.lua, Fights.lua, Api.lua, Guild.lua)
 ---------------------------------------------------------------------------
--- WoW-Addons können kein Netzwerk öffnen. Darum schreibt GoldFlip einen lesbaren Export
--- in die gespeicherte Variable GoldFlipExport (Datei SavedVariables\GoldFlip.lua, das Spiel
--- schreibt sie beim Ausloggen und bei /reload). Der beiliegende GoldFlip-API-Server liest
--- diese Datei und stellt sie als REST-Schnittstelle bereit (siehe api/openapi.yaml).
--- Andere Addons erreichen dieselben Daten live über GoldFlipAPI.v1.
-do
-local EXPORT_SCHEMA = 1
-local DAILY_DAYS = 14
-
--- nur einfache Werte übernehmen (Zahlen, Text, Wahrheitswerte), Tabellen bis zu einer Tiefe
-local function Clean(v, depth)
-    local t = type(v)
-    if t == "number" then
-        if v ~= v or v == math.huge or v == -math.huge then return nil end -- NaN/unendlich: kein JSON
-        return v
-    elseif t == "string" or t == "boolean" then
-        return v
-    elseif t == "table" and (depth or 0) > 0 then
-        local out, any = {}, false
-        for k, x in pairs(v) do
-            local kt = type(k)
-            if kt == "string" or kt == "number" then
-                local c = Clean(x, depth - 1)
-                if c ~= nil then out[k] = c; any = true end
-            end
-        end
-        return any and out or nil
-    end
-    return nil
-end
-
-local function KeyParts(key)
-    local id, ilvl, suffix = string.match(key or "", "^(%d+):(%-?%d+):(%-?%d+)")
-    return tonumber(id), tonumber(ilvl), tonumber(suffix)
-end
-
-local function DealList(list, kind)
-    local out = {}
-    for _, d in ipairs(list or {}) do
-        local e = Clean(d, 1) or {}
-        e.parts, e.alts, e.profile, e.capNotes, e.lostEnchant = nil, nil, nil, nil, nil
-        e.kind = kind
-        e.name = DisplayName(d)
-        if d.key then
-            local _, ilvl, suffix = KeyParts(d.key)
-            e.itemLevelKey, e.suffix = ilvl, suffix
-        end
-        if d.parts then
-            e.statParts = {}
-            for _, p in ipairs(d.parts) do
-                e.statParts[#e.statParts + 1] = { stat = p.id, value = Clean(p.value), score = Clean(p.score) }
-            end
-        end
-        out[#out + 1] = e
-    end
-    return out
-end
-
-local function Market_()
-    local items = {}
-    local today = ns.L.Day()
-    for key, h in pairs(db.history or {}) do
-        if type(h) == "table" and #h > 0 then
-            local id, ilvl, suffix = KeyParts(key)
-            local lo, hi = math.huge, 0
-            for _, v in ipairs(h) do
-                if v < lo then lo = v end
-                if v > hi then hi = v end
-            end
-            local daily
-            local dh = db.daily and db.daily[key]
-            if type(dh) == "table" then
-                for i = DAILY_DAYS - 1, 0, -1 do
-                    local v = dh[today - i]
-                    if v then
-                        daily = daily or {}
-                        daily[#daily + 1] = { date = date("%Y-%m-%d", (today - i) * 86400 + 43200), price = v }
-                    end
-                end
-            end
-            -- nur Items, die in den letzten Tagen gescannt wurden (hält die Datei klein)
-            if daily or not (type(dh) == "table" and next(dh)) then items[#items + 1] = {
-                key = key, itemID = id, itemLevel = ilvl, suffix = suffix,
-                name = db.keyNames and db.keyNames[key] or nil,
-                category = id and Market.Category(id) or nil,
-                samples = #h, median = Median(h), min = lo, max = hi, last = h[#h],
-                daily = daily,
-            } end
-        end
-    end
-    table.sort(items, function(a, b) return a.key < b.key end)
-    local info = db.lastScanInfo
-    return { items = items, lastScan = Clean(info, 1) }
-end
-
-local function Rhythm_()
-    local patterns = {}
-    for _, r in ipairs(ns.L.SeasonRows(db)) do
-        patterns[#patterns + 1] = {
-            key = r.key, itemID = r.itemID, name = db.keyNames and db.keyNames[r.key] or nil,
-            preliminary = r.preliminary, averagePrice = Clean(r.price),
-            cheapAt = r.buyLabel, cheapPct = Clean(r.buyPct),
-            expensiveAt = r.sellLabel, expensivePct = Clean(r.sellPct),
-            spreadPct = Clean(r.spread), hourDays = r.hourDays, weekdayWeeks = r.dayWeeks,
-        }
-    end
-    table.sort(patterns, function(a, b) return (a.spreadPct or 0) > (b.spreadPct or 0) end)
-    local grid, covered, gaps = ns.L.Coverage(db)
-    local cells = {}
-    for w = 0, 6 do
-        for h = 0, 23 do cells[#cells + 1] = { weekday = w, hour = h, scans = grid[w][h] } end
-    end
-    return { patterns = patterns, coverage = { coveredHours = covered, totalHours = 168, cells = cells,
-             gaps = Clean(gaps, 2) } }
-end
-
-local function Velocity_()
-    local out = {}
-    for key, e in pairs(db.velocity or {}) do
-        local rate, windows = ns.L.Velocity(db, key)
-        if rate then
-            out[#out + 1] = { key = key, itemID = (KeyParts(key)), perDay = rate, windows = windows,
-                              listedNow = Clean(e.q) }
-        end
-    end
-    table.sort(out, function(a, b) return a.perDay > b.perDay end)
-    return { items = out }
-end
-
-local function Ledger_()
-    local tx = {}
-    for _, e in ipairs(db.ledger or {}) do
-        local c = Clean(e, 1) or {}
-        tx[#tx + 1] = c
-    end
-    local stock, total = ns.L.OpenStockDetail(db)
-    local st = {}
-    for _, r in ipairs(stock) do
-        st[#st + 1] = { key = r.matchKey, itemID = r.itemID, name = r.name, count = r.count,
-                        cost = Clean(r.cost), unitCost = Clean(r.unit), since = r.since }
-    end
-    return { transactions = tx, stock = { items = st, totalCost = Clean(total) } }
-end
-
-local function Finance_()
-    local now = time()
-    local function period(label, from)
-        local st = ns.L.Compute(db, from, now)
-        local days = {}
-        for day, v in pairs(st.byDay) do
-            days[#days + 1] = { day = day, net = v, income = st.byDayIn[day] or 0, expense = st.byDayOut[day] or 0,
-                                flipProfit = st.byDayFlip[day] or 0 }
-        end
-        table.sort(days, function(a, b) return tostring(a.day) < tostring(b.day) end)
-        return { period = label, from = from, to = now, income = st.income, expense = st.expense, net = st.net,
-                 realizedProfit = st.realized, auctionCut = st.cut, buys = st.buys, sells = st.sells, days = days }
-    end
-    local startToday = now - (tonumber(date("%H", now)) * 3600 + tonumber(date("%M", now)) * 60 + tonumber(date("%S", now)))
-    return { periods = {
-        period("today", startToday), period("7d", now - 7 * 86400),
-        period("30d", now - 30 * 86400), period("all", 0),
-    } }
-end
-
-local function Log_()
-    local out = {}
-    for id, e in pairs(db.log or {}) do
-        local c = Clean(e, 1) or {}
-        c.id = c.id or id
-        out[#out + 1] = c
-    end
-    table.sort(out, function(a, b) return (a.time or 0) > (b.time or 0) end)
-    return { entries = out }
-end
-
-local function Character_()
-    local u = db.upgrade or {}
-    local cls = ns.CLASSES[u.class or ""]
-    local spec
-    for _, sp in ipairs(cls and cls.specs or {}) do if sp.id == u.spec then spec = sp end end
-    local weights = spec and Clean(BuildWeights(spec, ProfileOf(u.profile)), 1) or nil
-    local equipped = {}
-    if GetInventoryItemLink and weights then
-        local w = BuildWeights(spec, ProfileOf(u.profile))
-        for slot = 1, 19 do
-            local link = GetInventoryItemLink("player", slot)
-            if link then
-                local _, _, _, loc = C_Item.GetItemInfoInstant(link)
-                equipped[#equipped + 1] = { slot = slot, itemID = tonumber(string.match(link, "item:(%d+)")),
-                    name = string.match(link, "|h%[(.-)%]|h"), link = link, equipLoc = loc,
-                    score = Clean(Score(StatsOfLink(link), w, loc, nil, slot == 17 and "oh" or nil)) }
-            end
-        end
-    end
-    local name = UnitName and UnitName("player") or nil
-    local _, classFile = UnitClass and UnitClass("player")
-    return {
-        name = name, class = classFile, level = PlayerLevel(),
-        faction = UnitFactionGroup and UnitFactionGroup("player") or nil,
-        upgradeTarget = { class = u.class, spec = u.spec, profile = u.profile, level = u.level },
-        weights = weights, equipped = equipped,
-    }
-end
-
-local function Recipes_()
-    local out = {}
-    for id, r in pairs(db.recipes or {}) do
-        local c = Clean(r, 4) or {}
-        c.recipeID = c.recipeID or id
-        out[#out + 1] = c
-    end
-    return { recipes = out, vendorPrices = Clean(db.vendorBuy, 2) }
-end
-
-local SECTIONS = {
-    market = Market_, rhythm = Rhythm_, velocity = Velocity_, ledger = Ledger_, finance = Finance_,
-    log = Log_, character = Character_, recipes = Recipes_,
-    deals = function()
-        -- Handwerk und Verkaufen werden für die Anzeige erst beim Aufrufen berechnet
-        local okC, craft = pcall(CraftRows)
-        local okS, stock = pcall(StockRows)
-        local okO, own = pcall(OwnRows)
-        return { snipes = DealList(deals.SNIPE, "snipe"), vendor = DealList(deals.VENDOR, "vendor"),
-                 upgrades = DealList(deals.UPGRADE, "upgrade"),
-                 crafting = DealList(okC and craft or {}, "craft"),
-                 sell = DealList(okS and stock or {}, "sell"),
-                 ownAuctions = DealList(okO and own or {}, "own-auction") }
-    end,
-    settings = function() return Clean(db.settings, 2) end,
+-- Jede Datei hat ihr eigenes Limit von 200 lokalen Variablen; die Dateiebene hier ist fast voll.
+-- Neue Funktionen deshalb in eigene Dateien; was sie von hier brauchen, steht in Market.core,
+-- db und ui reicht Market.Bind weiter (oben bei Market).
+Market.core = {
+    Print = Print, Median = Median, AddSample = AddSample, GetInfo = GetInfo, DisplayName = DisplayName,
+    PlayerLevel = PlayerLevel, ProfileOf = ProfileOf, BuildWeights = BuildWeights, Score = Score,
+    StatsOfLink = StatsOfLink, EquippedScore = EquippedScore, UpgradeContext = UpgradeContext,
+    Deposit = Deposit, SellTime = SellTime, deals = deals,
+    RefreshUI = function(...) return RefreshUI(...) end,
+    QueueEvaluate = function(...) return QueueEvaluate(...) end,
+    PAD = PAD, FRAME_W = FRAME_W, MAX_LEVEL = MAX_LEVEL,
 }
-Market.EXPORT_SECTIONS = SECTIONS
-
-local function Meta()
-    return { schema = EXPORT_SCHEMA, addonVersion = Market.CurrentVersion and Market.CurrentVersion() or nil,
-             generatedAt = time(), realmKey = db.realmKey }
-end
-
--- einen Abschnitt live bauen (für GoldFlipAPI und den Export)
-function Market.BuildSection(name)
-    local f = SECTIONS[name]
-    if not f or not db then return nil end
-    local ok, res = pcall(f)
-    if ok then return res end
-    return nil, res
-end
-
--- vollständigen Export in GoldFlipExport schreiben (pro Realm/Fraktion ein Eintrag)
-function Market.WriteExport()
-    if not db or not db.realmKey or db.settings.apiExport == false then return false end
-    if type(GoldFlipExport) ~= "table" then GoldFlipExport = {} end
-    local ex = GoldFlipExport
-    ex.schema = EXPORT_SCHEMA
-    ex.realms = type(ex.realms) == "table" and ex.realms or {}
-    local r = { meta = Meta() }
-    for name in pairs(SECTIONS) do r[name] = Market.BuildSection(name) end
-    ex.realms[db.realmKey] = r
-    ex.lastRealm = db.realmKey
-    ex.updatedAt = time()
-    return true
-end
-
--- Schnittstelle für andere Addons: GoldFlipAPI.v1.Get("deals"), GetPrice(itemID) usw.
--- Gezielte Abfragen je Item (wie Auctionator.API.v1): item = Item-ID, Item-Link oder GoldFlip-Schlüssel
--- ("ID:Stufe:Suffix:0"). Alle Werte in Kupfer. Ohne Daten liefern die Abfragen nil.
-local A = { cb = {} } -- eine Tabelle statt vieler Datei-Locals (Lua-Grenze 200)
-function Market.FireCallbacks(event, ...)
-    for _, fn in ipairs(A.cb) do pcall(fn, event, ...) end
-end
-function A.ApiItem(item)
-    local id, key
-    if type(item) == "string" then
-        if string.match(item, "^%d+:") then
-            id, key = tonumber(string.match(item, "^(%d+)")), item
-        else
-            id = tonumber(string.match(item, "item:(%d+)")) or tonumber(item)
-        end
-    else
-        id = tonumber(item)
-    end
-    if not key and id and db then key = Market.Index().byID[id] end
-    return id, key
-end
-function A.ApiPrice(item)
-    if not db then return nil end
-    local id, key = A.ApiItem(item)
-    if not key then return nil end
-    local m = Market.Index().byKey[key]
-    local h = db.history[key]
-    local _, rate = SellTime(key, m and m.qty or 0)
-    return { itemID = id or tonumber(string.match(key, "^(%d+)")), key = key, price = m and m.price or nil,
-             quantity = m and m.qty or nil, live = m and m.live or false,
-             median = (h and #h > 0) and Median(h) or nil, samples = h and #h or 0, salesPerDay = rate }
-end
-function A.ApiDeal(item)
-    if not db then return nil end
-    local id, key = A.ApiItem(item)
-    if not id then return nil end
-    local out
-    for kind, list in pairs({ snipe = deals.SNIPE, vendor = deals.VENDOR, upgrade = deals.UPGRADE }) do
-        for _, d in ipairs(list) do
-            if d.itemID == id and (not key or not d.key or d.key == key or kind == "upgrade") then
-                out = out or {}
-                out[kind] = { price = d.price, target = d.target, profit = d.profit, quantity = d.qty, key = d.key,
-                              gainPct = d.pct, top = d.top or nil, unsure = d.unsure or nil }
-                break
-            end
-        end
-    end
-    return out
-end
-function A.ApiSell(item, unitCost)
-    local p = A.ApiPrice(item)
-    if not p then return nil end
-    local s = db.settings
-    local base = p.median or p.price
-    if not base then return nil end
-    local price, reason, note
-    if p.price and p.price >= base * 0.9 then
-        price, reason, note = math.max(1, p.price - 1), "undercut", "Knapp unter dem günstigsten Angebot."
-    elseif p.price then
-        price, reason, note = base, "marketLow", "Der Markt ist gerade billig. Zum üblichen Preis einstellen oder abwarten."
-    else
-        price, reason, note = base, "median", "Üblicher Preis aus deinen Scans."
-    end
-    local _, _, _, vendor = GetInfo(p.itemID or 0)
-    local dep = p.itemID and Deposit(p.itemID, vendor) or 0
-    if type(unitCost) == "number" then
-        local floor = (unitCost + dep) / (1 - s.ahCut)
-        if price < floor then
-            price, reason, note = math.ceil(floor), "floor", "Darunter wäre es Verlust. Zum Mindestpreis einstellen."
-        end
-    end
-    local r = { price = price, reason = reason, note = note, deposit = dep, ahCut = s.ahCut,
-                salesPerDay = p.salesPerDay }
-    if type(unitCost) == "number" then r.profit = price * (1 - s.ahCut) - dep - unitCost end
-    local prof = ns.L.SeasonProfile(db, p.key)
-    if prof and (prof.sellHour or prof.sellDay) then
-        r.bestTime, r.bestPct = ns.L.TimeLabel(prof.sellDay, prof.sellHour), prof.sellPct
-    end
-    return r
-end
-function A.ApiRhythm(item)
-    if not db then return nil end
-    local _, key = A.ApiItem(item)
-    local p = key and ns.L.SeasonProfile(db, key)
-    if not p or not (p.hourEffect or p.dayEffect) then return nil end
-    return { cheapAt = ns.L.TimeLabel(p.buyDay, p.buyHour), cheapPct = p.buyPct,
-             expensiveAt = ns.L.TimeLabel(p.sellDay, p.sellHour), expensivePct = p.sellPct,
-             spreadPct = p.spread, nowPct = p.nowPct, preliminary = p.preliminary and true or false,
-             hourDays = p.hourDays, weekdayWeeks = p.dayWeeks, averagePrice = p.avgPrice }
-end
-function A.ApiUpgrade(link)
-    if type(link) ~= "string" or not db then return nil end
-    local ok, ctx = pcall(UpgradeContext)
-    if not ok or type(ctx) ~= "table" then return nil end
-    local stats = StatsOfLink(link)
-    local _, _, _, loc = C_Item.GetItemInfoInstant(link)
-    if not stats or not loc or loc == "" or not ns.EQUIP_SLOTS[loc] then return nil end
-    local score = Score(stats, ctx.w, loc)
-    local eq, slot = EquippedScore(loc, ctx.w, ctx, tonumber(string.match(link, "item:(%d+)")), stats)
-    local r = { score = score, equipped = eq, slot = slot, class = db.upgrade.class, spec = db.upgrade.spec,
-                profile = db.upgrade.profile }
-    if eq then
-        r.gain = score - eq
-        r.gainPct = eq > 0 and (score - eq) / eq * 100 or nil
-    end
-    return r
-end
-
-GoldFlipAPI = {
-    v1 = {
-        Version = function() return Market.CurrentVersion and Market.CurrentVersion() end,
-        Sections = function()
-            local out = {}
-            for name in pairs(SECTIONS) do out[#out + 1] = name end
-            table.sort(out)
-            return out
-        end,
-        Get = function(name) return Market.BuildSection(name) end,
-        Meta = function() return db and Meta() or nil end,
-        -- Preis aus deinen Scans: price (günstigstes Angebot), quantity, median, samples, salesPerDay
-        GetPrice = A.ApiPrice,
-        -- aktueller Deal: { snipe = {...}, vendor = {...}, upgrade = {...} } (nur was zutrifft)
-        GetDeal = A.ApiDeal,
-        -- Preisvorschlag zum Einstellen; unitCost (Einkaufspreis) optional für Mindestpreis und Gewinn
-        GetSellSuggestion = A.ApiSell,
-        -- günstigste/teuerste Zeit, falls ein Rhythmus erkannt ist
-        GetRhythm = A.ApiRhythm,
-        -- Wertung eines Items für die Auswahl im Upgrades-Tab (Klasse/Spec/Spielweise)
-        GetUpgrade = A.ApiUpgrade,
-        -- fn(event, ...) bei "SCAN_FINISHED" ("market" oder "upgrade", "browse" oder "replicate")
-        RegisterCallback = function(fn)
-            if type(fn) ~= "function" then return false end
-            for _, f in ipairs(A.cb) do if f == fn then return true end end
-            A.cb[#A.cb + 1] = fn
-            return true
-        end,
-        UnregisterCallback = function(fn)
-            for i, f in ipairs(A.cb) do
-                if f == fn then table.remove(A.cb, i) return true end
-            end
-            return false
-        end,
-    },
-}
-end
 
 ---------------------------------------------------------------------------
 -- Events
@@ -7294,6 +6721,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
         if arg1 == ADDON_NAME then
             InitDB()
             ui = CreateUI()
+            Market.ShareState()
             settingsUI = CreateSettings(ui)
             CreateMinimapButton()
             RefreshUI()
@@ -7324,7 +6752,13 @@ events:SetScript("OnEvent", function(_, event, arg1)
         end
     elseif event == "PLAYER_LOGOUT" then
         if db then
-            pcall(Market.WriteExport) -- vor dem Lösen der Realm-Daten
+            pcall(Market.FlushStore) -- eine noch laufende Scan-Auswertung zu Ende bringen
+            -- Export nur auf Wunsch (Schalter oder /gf export), vor dem Lösen der Realm-Daten
+            if db.settings.apiExport or Market.exportWanted then
+                pcall(Market.WriteExport, true)
+            else
+                GoldFlipExport = nil -- alter Export: spart Platz und Zeit beim Speichern
+            end
             ns.L.UnbindRhythm(db)
             ns.L.UnbindRealm(db)
         end
@@ -7472,494 +6906,6 @@ for _, ev in ipairs({ "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIV
     pcall(events.RegisterEvent, events, ev) -- je nach Client gibt es nicht alle
 end
 
-do -- Leveln oder Endgame: Stufen der Gegner, gegen die du kämpfst
--- Bei Kampfbeginn und bei jedem Zielwechsel im Kampf wird das Ziel einmal gezählt (je Gegner nur
--- einmal), als Stufe des Gegners minus eigene Stufe (-3 bis +3; Bosse und "??" als +3). Ältere Kämpfe
--- verblassen (Faktor 0,98 je neuem Kampf), so folgt das Ergebnis deiner aktuellen Spielweise.
-local DECAY, MIN_FIGHTS = 0.98, 12
-local seen, seenN = {}, 0
-local function charKey()
-    return (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
-end
-Market.FIGHT_MIN = MIN_FIGHTS
-
-function Market.RecordFight(unit)
-    unit = unit or "target"
-    if not db or not (UnitExists and UnitExists(unit)) then return false end
-    if UnitIsPlayer and UnitIsPlayer(unit) then return false end
-    if UnitCanAttack and not UnitCanAttack("player", unit) then return false end
-    if UnitIsDead and UnitIsDead(unit) then return false end
-    local guid = UnitGUID and UnitGUID(unit)
-    if guid then
-        if seen[guid] then return false end
-        seen[guid] = true
-        seenN = seenN + 1
-        if seenN > 500 then wipe(seen); seenN = 0 end
-    end
-    local lvl, me = UnitLevel(unit), UnitLevel("player")
-    if type(lvl) ~= "number" or type(me) ~= "number" or me <= 0 then return false end
-    local cls = UnitClassification and UnitClassification(unit)
-    local d
-    if lvl < 0 or cls == "worldboss" then d = 3 else d = math.max(-3, math.min(3, lvl - me)) end
-    if type(db.fights) ~= "table" then db.fights = {} end
-    local f = db.fights[charKey()]
-    if type(f) ~= "table" then f = { n = 0, c = {} }; db.fights[charKey()] = f end
-    for k, v in pairs(f.c) do f.c[k] = v * DECAY end
-    f.c[d] = (f.c[d] or 0) + 1
-    f.n, f.t = (f.n or 0) + 1, time()
-    return true
-end
-
--- Ergebnis für die Upgrades: Ziele für Treffer/Verteidigung und eine kurze Beschreibung.
--- Zu wenig Kämpfe (oder andere Klasse): auf Stufe 60 Endgame (Bosse), darunter gleichstufige Gegner.
-function Market.FightProfile(level, own)
-    local f = own and db and type(db.fights) == "table" and db.fights[charKey()]
-    local endgame = (level or 60) >= MAX_LEVEL
-    local p = { n = f and f.n or 0, endgame = endgame }
-    local total, share = 0, { green = 0, yellow = 0, orange = 0, boss = 0 }
-    if f and (f.n or 0) >= MIN_FIGHTS then
-        for d, v in pairs(f.c) do
-            d = tonumber(d)
-            total = total + v
-            -- Farben wie im Spiel: grün mehr als 2 Stufen tiefer, gelb bis 2 darüber; +3 und "??" beim
-            -- Leveln orange, im Endgame Bosse
-            local k = d <= -3 and "green" or (d <= 2 and "yellow" or (endgame and "boss" or "orange"))
-            share[k] = share[k] + v
-        end
-    end
-    if total > 0 then
-        p.caps = ns.FightCaps(f.c, level)
-        p.detected = true
-        for k, v in pairs(share) do share[k] = v / total end
-        p.share = share
-        local top, best = "yellow", -1
-        for _, k in ipairs({ "green", "yellow", "orange", "boss" }) do
-            if share[k] > best then top, best = k, share[k] end
-        end
-        local word = { green = "grüne Gegner", yellow = "gelbe Gegner", orange = "orange Gegner", boss = "Bosse" }
-        p.label = (endgame and "Endgame" or "Leveln") .. ", meist " .. word[top]
-        p.top = top
-    else
-        p.caps = ns.TargetCaps(endgame and 3 or 0, level)
-        p.label = endgame and "Endgame" or "Leveln"
-    end
-    p.long = p.label .. (p.detected and " (aus deinen letzten Kämpfen)" or " (noch zu wenig Kämpfe erfasst)")
-    return p
-end
-
-local ff = CreateFrame("Frame")
-ff:RegisterEvent("PLAYER_REGEN_DISABLED")
-ff:RegisterEvent("PLAYER_TARGET_CHANGED")
-ff:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_TARGET_CHANGED" and not (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
-    pcall(Market.RecordFight, "target")
-end)
-end
-
-do -- Gilde: Scans teilen (eigene Funktion: ihre Locals zählen nicht zur Dateiebene, Lua-Grenze 200)
-local function GuildModule()
--- Nach jedem vollständigen Markt-Scan landet ein kompaktes Abbild (nur Handwerkswaren, Verbrauchsgüter,
--- Reagenzien: die zählen für Rhythmus und Preise) im Archiv (db.scanArchive, je Realm, höchstens
--- 6 Scans aus 7 Tagen; im Dauerscan höchstens einer je 30 Minuten). GoldFlip kündigt es im Gildenkanal
--- an (unsichtbare Addon-Nachricht "A"). Wer es haben will, fragt per Gildenkanal ("R" mit Zielname),
--- die Daten kommen per Flüstern in Stücken ("D"). Beim Einloggen fragt GoldFlip, wer was hat ("L").
--- Eine eigene Drossel hält das Sendetempo (Stoß von 8, dann 1,5 Nachrichten pro Sekunde); meldet das
--- Spiel eine Drosselung, wird später erneut gesendet. Übernommen wird nur von Gildenmitgliedern und nur,
--- was angefragt wurde; Preise weit außerhalb des eigenen Medians werden verworfen.
-local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 8, 1.5
-local G = { list = {}, out = {}, downloads = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
-Market.Guild = G
-
-local DIG = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-local DV = {}
-for i = 1, #DIG do DV[string.sub(DIG, i, i)] = i - 1 end
-local function e62(n)
-    n = math.floor(n or 0)
-    if n == 0 then return "" end
-    local neg = n < 0
-    if neg then n = -n end
-    local out = ""
-    while n > 0 do
-        local r = n % 62
-        out = string.sub(DIG, r + 1, r + 1) .. out
-        n = (n - r) / 62
-    end
-    return (neg and "-" or "") .. out
-end
-local function d62(str)
-    if not str or str == "" then return 0 end
-    local neg = string.sub(str, 1, 1) == "-"
-    local n = 0
-    for i = neg and 2 or 1, #str do n = n * 62 + (DV[string.sub(str, i, i)] or 0) end
-    return neg and -n or n
-end
-local function me() return UnitName and UnitName("player") or "?" end
-local function shortName(sender) return (string.match(sender or "", "^([^%-]+)")) or sender end
-
--- Liste { id, l, s, p, q } -> Text ("ID-Abstand:Stufe:Suffix:Preis:Menge;" in Basis 62)
-function Market.GuildEncode(list)
-    table.sort(list, function(a, b)
-        if a.id ~= b.id then return a.id < b.id end
-        if a.l ~= b.l then return a.l < b.l end
-        return a.s < b.s
-    end)
-    local out, prev = {}, 0
-    for i, it in ipairs(list) do
-        out[i] = e62(it.id - prev) .. ":" .. e62(it.l) .. ":" .. e62(it.s) .. ":" .. e62(it.p) .. ":" .. e62(it.q) .. ";"
-        prev = it.id
-    end
-    return table.concat(out)
-end
-function Market.GuildDecode(str)
-    local out, id = {}, 0
-    for a, l, s, p, q in string.gmatch(str or "", "([^:;]*):([^:;]*):([^:;]*):([^:;]*):([^:;]*);") do
-        id = id + d62(a)
-        local it = { id = id, l = d62(l), s = d62(s), p = d62(p), q = d62(q) }
-        it.key = string.format("%d:%d:%d:0", it.id, it.l, it.s)
-        out[#out + 1] = it
-    end
-    return out
-end
-
-local function enabled() return db and db.settings.guildShare ~= false and IsInGuild and IsInGuild() end
-
-local function SendRaw(m)
-    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return true end -- ohne Schnittstelle verwerfen
-    local ok, res = pcall(C_ChatInfo.SendAddonMessage, PREFIX, m.text, m.channel, m.target)
-    if not ok then return true end
-    return res == nil or res == true or res == 0
-        or (Enum and Enum.SendAddonMessageResult and res == Enum.SendAddonMessageResult.Success) or false
-end
-local function Pump()
-    G.pumping = false
-    local now = GetTime and GetTime() or time()
-    G.tokens = math.min(BURST, G.tokens + (now - (G.refill or now)) * RATE)
-    G.refill = now
-    while G.tokens >= 1 and #G.out > 0 do
-        if not SendRaw(G.out[1]) then G.tokens = 0; G.backoff = now break end -- gedrosselt: später nochmal
-        table.remove(G.out, 1)
-        G.tokens = G.tokens - 1
-    end
-    if #G.out > 0 then
-        G.pumping = true
-        C_Timer.After(G.backoff == now and 3 or 0.5, Pump)
-    end
-end
-local function Send(channel, target, text)
-    G.out[#G.out + 1] = { channel = channel, target = target, text = text }
-    if not G.pumping then Pump() end
-end
-Market.GuildSend = Send
-
-local KIND = { complete = "K", scan = "S" }
-local KIND_NAME = { K = "Komplett-Scan", S = "Scan" }
-local function Announce(e)
-    Send("GUILD", nil, string.format("A|%d|%d|%s|%d|%d", e.id, e.t, KIND[e.kind] or "S", e.n, #e.data))
-end
-
--- eigenen Scan archivieren und ankündigen (aus FinishScanBody, nur vollständige Markt-Scans)
-function Market.GuildArchive(results, complete)
-    if not db or db.settings.guildShare == false then return end
-    local list = {}
-    for _, r in ipairs(results or {}) do
-        local ik = r.itemKey
-        if ik and ik.itemID and r.minPrice and r.minPrice > 0 and ns.L.IsSeasonal(ik.itemID) then
-            list[#list + 1] = { id = ik.itemID, l = ik.itemLevel or 0, s = ik.itemSuffix or 0, p = r.minPrice,
-                                q = r.totalQuantity or 0 }
-        end
-    end
-    if #list == 0 then return end
-    local now = time()
-    if type(db.scanArchive) ~= "table" then db.scanArchive = {} end
-    local arch = {}
-    for _, e in ipairs(db.scanArchive) do
-        if type(e) == "table" and now - (e.t or 0) <= KEEP_DAYS * 86400 then arch[#arch + 1] = e end
-    end
-    table.sort(arch, function(a, b) return a.t > b.t end)
-    local entry = { id = now, t = now, kind = complete and "complete" or "scan", n = #list, data = Market.GuildEncode(list) }
-    -- Dauerscan: höchstens ein Abbild je 30 Minuten (das jüngste wird ersetzt, Komplett-Scans bleiben)
-    if arch[1] and now - arch[1].t < 1800 and (arch[1].kind ~= "complete" or complete) then table.remove(arch, 1) end
-    table.insert(arch, 1, entry)
-    while #arch > KEEP do table.remove(arch) end
-    db.scanArchive = arch
-    if enabled() and now - G.lastAnnounce >= 600 or (enabled() and complete) then
-        G.lastAnnounce = now
-        Announce(entry)
-    end
-end
-
--- Scan aus der Gilde übernehmen
-function Market.GuildImport(entry, data)
-    if not db then return 0 end
-    local items = Market.GuildDecode(data)
-    local t = entry.t
-    local fresh = t > (db.lastRecordAt or 0) + 600 -- neuer als der eigene Preisverlauf: auch dorthin
-    local n = 0
-    for _, it in ipairs(items) do
-        local h = db.history[it.key]
-        local med = h and #h > 0 and Median(h)
-        if not med or (it.p <= med * 10 and it.p >= med / 10) then
-            if fresh then AddSample(it.key, it.p) end
-            ns.L.RecordDaily(db, it.key, it.p, t)
-            ns.L.RecordSeasonShared(db, it.key, it.id, it.p, it.q, t)
-            n = n + 1
-        end
-    end
-    ns.L.RecordCoverageShared(db, t)
-    if type(db.guildImported) ~= "table" then db.guildImported = {} end
-    db.guildImported[entry.from .. ":" .. entry.id] = time()
-    Market.GuildRemember("in", entry.from, t, n)
-    wipe(Market.seasonCache)
-    -- Tage aus der Vergangenheit erst nach einer ruhigen Minute auswerten: so passen Scans mehrerer
-    -- Gildenmitglieder vom selben Tag zusammen
-    G.finToken = (G.finToken or 0) + 1
-    local tk = G.finToken
-    C_Timer.After(120, function() if tk == G.finToken and db then ns.L.FinalizeShared(db) end end)
-    QueueEvaluate("MARKET")
-    if db.settings.guildNotify ~= false then
-        Print(string.format("Scan von %s übernommen (%s, %d Items).", entry.from, date("%d.%m. %H:%M", t), n))
-    end
-    RefreshUI()
-    if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-    return n
-end
-
--- Hinweis in der Fußzeile: letzter Austausch (erhalten oder gesendet), bleibt über /reload erhalten
-local function stamp(t)
-    return (date("%d.%m.", t) == date("%d.%m.") and "" or date("%d.%m. ", t)) .. date("%H:%M", t)
-end
-function Market.RefreshGuildInfo()
-    local gi = ui and rawget(ui, "guildInfo")
-    if not gi then return end
-    local g = db and db.guildLast
-    if type(g) ~= "table" or db.settings.guildShare == false or not (g.inAt or g.outAt) then gi:Hide() return end
-    local txt
-    if (g.inAt or 0) >= (g.outAt or 0) then
-        txt = string.format("%s von %s erhalten", stamp(g.inAt), g.inFrom or "?")
-    else
-        txt = string.format("%s an %s gesendet", stamp(g.outAt), g.outTo or "?")
-    end
-    gi.text:SetText("|cffbf73ffGilde:|r " .. txt)
-    gi:Show()
-end
-function Market.GuildInfoTooltip(owner)
-    local g = db and db.guildLast or {}
-    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:AddLine("Austausch mit der Gilde", 0.75, 0.45, 1)
-    if g.inAt then
-        GameTooltip:AddDoubleLine("Zuletzt erhalten:", string.format("%s von %s", stamp(g.inAt), g.inFrom or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
-        GameTooltip:AddDoubleLine("", string.format("Scan von %s, %d Items", stamp(g.inScan or g.inAt), g.inN or 0), 0.8, 0.8, 0.8, 0.7, 0.7, 0.7)
-    end
-    if g.outAt then
-        GameTooltip:AddDoubleLine("Zuletzt gesendet:", string.format("%s an %s", stamp(g.outAt), g.outTo or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
-        GameTooltip:AddDoubleLine("", string.format("dein Scan von %s, %d Items", stamp(g.outScan or g.outAt), g.outN or 0), 0.8, 0.8, 0.8, 0.7, 0.7, 0.7)
-    end
-    GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Stunden mit Gildendaten markiert ein violetter Punkt in der Scan-Abdeckung.", 0.6, 0.6, 0.6, true)
-    GameTooltip:AddLine("Klick: Scans aus der Gilde", 0.5, 0.8, 1)
-    GameTooltip:Show()
-end
-function Market.GuildRemember(field, who, scanT, n)
-    if type(db.guildLast) ~= "table" then db.guildLast = {} end
-    local g = db.guildLast
-    if field == "in" then g.inFrom, g.inAt, g.inScan, g.inN = who, time(), scanT, n
-    else g.outTo, g.outAt, g.outScan, g.outN = who, time(), scanT, n end
-    Market.RefreshGuildInfo()
-end
-
--- Downloads ohne Antwort (Absender offline, Scan inzwischen ersetzt) nach 10 Minuten aufgeben
-function Market.GuildPurge()
-    for k, dl in pairs(G.downloads) do
-        if time() - (dl.last or dl.started) > 600 then G.downloads[k] = nil end
-    end
-end
-
-function Market.GuildRequest(entry)
-    if not enabled() or not entry then return false end
-    Market.GuildPurge()
-    local dl = G.downloads[entry.from .. ":" .. entry.id]
-    if dl then return false end
-    G.downloads[entry.from .. ":" .. entry.id] = { entry = entry, parts = {}, got = 0, started = time() }
-    Send("GUILD", nil, string.format("R|%s|%d", entry.from, entry.id))
-    if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-    return true
-end
-
-function Market.GuildAsk()
-    if not enabled() then return false end
-    G.lastList = time()
-    Send("GUILD", nil, "L")
-    return true
-end
-
-local function Imported(e) return db and type(db.guildImported) == "table" and db.guildImported[e.from .. ":" .. e.id] end
-Market.GuildImported = Imported
-
-local function OnMessage(text, channel, sender)
-    local from = shortName(sender)
-    if from == me() or not db then return end
-    local kind = string.sub(text, 1, 1)
-    Market.GuildPurge()
-    if kind == "A" and channel == "GUILD" then
-        local id, t, k, n, size = string.match(text, "^A|(%d+)|(%d+)|(%a)|(%d+)|(%d+)$")
-        if not id then return end
-        local key = from .. ":" .. id
-        local isNew = not G.list[key]
-        local e = G.list[key] or { from = from, id = tonumber(id) }
-        e.t, e.kind, e.n, e.size, e.seen = tonumber(t), k, tonumber(n), tonumber(size), time()
-        G.list[key] = e
-        if isNew and not Imported(e) then
-            local recent = time() - e.t < 7200
-            if recent and db.settings.guildNotify ~= false then
-                Print(string.format("%s hat einen %s geteilt (%s, %d Items). /gf gilde zeigt alle Scans der Gilde.",
-                    from, KIND_NAME[k] or "Scan", date("%d.%m. %H:%M", e.t), e.n))
-            end
-            -- automatisch holen, wenn neuer als deine eigenen Daten und gerade nichts anderes lädt
-            if db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600 and not next(G.downloads) then
-                Market.GuildRequest(e)
-            end
-        end
-        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-    elseif kind == "L" and channel == "GUILD" then
-        if not enabled() or time() - (G.lastAnswer or 0) < 60 then return end
-        G.lastAnswer = time()
-        C_Timer.After(1 + math.random() * 4, function()
-            for _, e in ipairs(db.scanArchive or {}) do Announce(e) end
-        end)
-    elseif kind == "R" and channel == "GUILD" then
-        local target, id = string.match(text, "^R|([^|]+)|(%d+)$")
-        if target ~= me() or not enabled() then return end
-        for _, e in ipairs(db.scanArchive or {}) do
-            if e.id == tonumber(id) then
-                Market.GuildRemember("out", from, e.t, e.n)
-                local total = math.ceil(#e.data / CHUNK)
-                for i = 1, total do
-                    Send("WHISPER", sender, string.format("D|%d|%d|%d|%s", e.id, i, total,
-                        string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)))
-                end
-                break
-            end
-        end
-    elseif kind == "D" and channel == "WHISPER" then
-        local id, seq, total, payload = string.match(text, "^D|(%d+)|(%d+)|(%d+)|(.*)$")
-        local dl = id and G.downloads[from .. ":" .. id]
-        if not dl then return end -- nicht angefragt: verwerfen
-        seq, total = tonumber(seq), tonumber(total)
-        if not dl.parts[seq] then dl.parts[seq], dl.got = payload, dl.got + 1 end
-        dl.last = time()
-        dl.total = total
-        if dl.got >= total then
-            G.downloads[from .. ":" .. id] = nil
-            local ok, err = pcall(Market.GuildImport, dl.entry, table.concat(dl.parts, "", 1, total))
-            if not ok then Print("|cffff6060Gildenscan konnte nicht übernommen werden:|r " .. tostring(err)) end
-        end
-        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-    end
-end
-Market.GuildOnMessage = OnMessage
-
-local gf = CreateFrame("Frame")
-gf:RegisterEvent("CHAT_MSG_ADDON")
-gf:RegisterEvent("PLAYER_LOGIN")
-gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
-    if event == "PLAYER_LOGIN" then
-        if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
-        C_Timer.After(20, function() if enabled() then Market.GuildAsk() end end)
-        C_Timer.After(1, function() Market.RefreshGuildInfo() end)
-        return
-    end
-    if prefix == PREFIX and type(text) == "string" then
-        local ok, err = pcall(OnMessage, text, channel, sender)
-        if not ok and db and db.debug then Print("Gilde: " .. tostring(err)) end
-    end
-end)
-
--- Fenster "Scans aus der Gilde"
-local win
-local ROWS = 12
-function Market.RefreshGuildWindow()
-    if not win or not win:IsShown() then return end
-    local list = {}
-    for _, e in pairs(G.list) do list[#list + 1] = e end
-    table.sort(list, function(a, b) return a.t > b.t end)
-    for i = 1, ROWS do
-        local row, e = win.rows[i], list[i]
-        if e then
-            local dl = G.downloads[e.from .. ":" .. e.id]
-            row.text:SetText(string.format("%s  %s%s|r  ·  %s  ·  %d Items", e.from, T.Hex(C.muted),
-                ns.L.WEEKDAYS_SHORT[tonumber(date("%w", e.t))] .. date(" %d.%m. %H:%M", e.t), KIND_NAME[e.kind] or "Scan", e.n or 0))
-            if Imported(e) then
-                row.btn:SetText("übernommen"); row.btn:Disable()
-            elseif dl then
-                row.btn:SetText(dl.total and string.format("lädt %d %%", math.floor(dl.got / dl.total * 100)) or "angefragt")
-                row.btn:Disable()
-            else
-                row.btn:SetText("Holen"); row.btn:Enable()
-            end
-            row.entry = e
-            row:Show()
-        else
-            row.entry = nil
-            row:Hide()
-        end
-    end
-    win.empty:SetShown(#list == 0)
-    win.foot:SetText(string.format("Eigene Scans zum Teilen: %d  ·  %s", #(db and db.scanArchive or {}),
-        enabled() and "Teilen ist an" or (T.Hex(C.orange) .. "Teilen ist aus oder keine Gilde|r")))
-end
-function Market.ShowGuildWindow()
-    if not win then
-        win = CreateFrame("Frame", nil, UIParent)
-        win:SetSize(560, 82 + ROWS * 24)
-        win:SetPoint("CENTER", 0, 40)
-        win:SetFrameStrata("DIALOG")
-        win:SetMovable(true)
-        win:EnableMouse(true)
-        win:RegisterForDrag("LeftButton")
-        win:SetScript("OnDragStart", win.StartMoving)
-        win:SetScript("OnDragStop", win.StopMovingOrSizing)
-        T.Panel(win, C.bg or C.panel)
-        local title = T.Text(win, 14, C.accent)
-        title:SetPoint("TOPLEFT", 12, -10)
-        title:SetText("Scans aus der Gilde")
-        local close = T.Button(win, "X", 24, 22, "ghost")
-        close:SetPoint("TOPRIGHT", -6, -6)
-        close:SetScript("OnClick", function() win:Hide() end)
-        local ask = T.Button(win, "Gilde fragen", 110, 22)
-        ask:SetPoint("TOPRIGHT", close, "TOPLEFT", -6, 0)
-        ask:SetScript("OnClick", function() Market.GuildAsk() end)
-        T.Tooltip(ask, "Gilde fragen", "Fragt alle Gildenmitglieder mit GoldFlip, welche Scans sie haben.")
-        win.rows = {}
-        for i = 1, ROWS do
-            local row = CreateFrame("Frame", nil, win)
-            row:SetSize(536, 22)
-            row:SetPoint("TOPLEFT", 12, -36 - (i - 1) * 24)
-            row.text = T.Text(row, 11, C.text)
-            row.text:SetPoint("LEFT", 0, 0)
-            row.text:SetPoint("RIGHT", -110, 0)
-            row.text:SetJustifyH("LEFT")
-            row.text:SetWordWrap(false)
-            row.btn = T.Button(row, "Holen", 100, 20)
-            row.btn:SetPoint("RIGHT", 0, 0)
-            row.btn:SetScript("OnClick", function() if row.entry then Market.GuildRequest(row.entry) end end)
-            win.rows[i] = row
-        end
-        win.empty = T.Text(win, 11, C.muted)
-        win.empty:SetPoint("TOPLEFT", 12, -40)
-        win.empty:SetWidth(536)
-        win.empty:SetJustifyH("LEFT")
-        win.empty:SetText("Noch keine Scans aus der Gilde gesehen. Sobald ein Gildenmitglied mit GoldFlip scannt, "
-            .. "erscheint es hier. \"Gilde fragen\" holt die Liste sofort.")
-        win.foot = T.Text(win, 11, C.muted)
-        win.foot:SetPoint("BOTTOMLEFT", 12, 10)
-    end
-    win:Show()
-    Market.RefreshGuildWindow()
-end
-end
-GuildModule()
-end
-
 ---------------------------------------------------------------------------
 -- Slash-Befehle (optional, alles geht auch per Maus)
 ---------------------------------------------------------------------------
@@ -7984,11 +6930,14 @@ SlashCmdList["GOLDFLIP"] = function(msg)
     elseif cmd == "talente" or cmd == "talent" then
         Talent.Diagnose()
     elseif cmd == "export" then
-        if Market.WriteExport() then
+        Market.FlushStore()
+        if Market.WriteExport(true) then
+            Market.exportWanted = true -- beim Ausloggen mit dem neuesten Stand erneut schreiben
             Print("Export vorbereitet. Das Spiel schreibt ihn mit /reload oder beim Ausloggen in "
-                .. "SavedVariables\\GoldFlip.lua; danach liest der GoldFlip-API-Server ihn neu ein.")
+                .. "SavedVariables\\GoldFlip.lua; danach liest der GoldFlip-API-Server ihn neu ein."
+                .. (db.settings.apiExport and "" or " Bei jedem Ausloggen: Einstellungen > Allgemein > Schnittstelle."))
         else
-            Print("Export ist aus (Einstellungen > Allgemein > Schnittstelle) oder Realm noch unbekannt.")
+            Print("Export nicht möglich: Realm noch unbekannt.")
         end
     elseif cmd == "minimap" then
         db.settings.showMinimap = true

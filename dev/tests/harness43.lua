@@ -5,7 +5,7 @@ function UnitLevel() return 60 end
 C_AddOns = C_AddOns or {}
 C_AddOns.GetAddOnMetadata = function(_, k) if k == "Version" then return "1.34.0" end end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "Changelog", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 assert(ns.CHANGELOG[1].version == "1.34.0", "neueste Version oben")
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(2)
 local F = GoldFlipFrame

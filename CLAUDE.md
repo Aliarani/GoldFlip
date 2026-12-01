@@ -36,7 +36,11 @@ GoldFlip/                       das Addon
   Specs.lua                     Klassen/Specs, Stat-Gewichte, Waffen laut Build, Caps, Zufallswerte
   Ledger.lua                    Kassenbuch, Rhythmus (Season), Abverkauf (Velocity)
   Changelog.lua                 ns.CHANGELOG, neueste Version zuerst
-  GoldFlip.lua                  Hauptdatei (~6900 Zeilen): Scan, Deals, UI, Einstellungen, Export
+  GoldFlip.lua                  Hauptdatei (~6900 Zeilen): Scan, Deals, UI, Einstellungen
+  Coverage.lua                  Scan-Abdeckung (Raster, Marker) und Hinweise zum Rhythmus-Fortschritt
+  Fights.lua                    Leveln/Endgame: Stufen der Gegner aus den Kämpfen (Market.FightProfile)
+  Api.lua                       Export (GoldFlipExport) und Lua-Schnittstelle GoldFlipAPI.v1
+  Guild.lua                     Scans mit der Gilde teilen (Addon-Nachrichten, Archiv, Fenster)
 GoldFlip_Rhythmus/              Mini-Addon, nur damit GoldFlipRhythmDB in einer eigenen Datei landet
 GoldFlip-API/                   Python-REST-Server (nur stdlib) + openapi.yaml (OpenAPI 3.1) + Vertragstest
 dev/tests/                      Lua-Test-Harnesses mit WoW-Stubs, Render-Skripte
@@ -47,9 +51,19 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 ## Harte Regeln für den Lua-Code
 
 - **WoW nutzt Lua 5.1.** Pro Funktion sind höchstens **200 lokale Variablen** und **60 Upvalues**
-  erlaubt. `GoldFlip.lua` ist auf Dateiebene fast am Limit. Neuen Code deshalb in
-  `do ... end`-Blöcke packen und über Tabellen (`Market.X`, `ns.X`) nach außen geben, nicht als
-  neue Datei-Locals.
+  erlaubt. `GoldFlip.lua` ist auf Dateiebene fast am Limit (178 dauerhafte Datei-Locals, Spitze 190).
+  **Neue Funktionen kommen in eigene Dateien** (jede Datei hat ihr eigenes Limit), eingetragen in der
+  TOC **nach** `GoldFlip.lua`. Muster siehe `Coverage.lua`, `Fights.lua`, `Api.lua`, `Guild.lua`:
+  - `local Market = ns.Market`; interne Bausteine aus `GoldFlip.lua` stehen in `Market.core`
+    (Print, Median, AddSample, GetInfo, DisplayName, PlayerLevel, ProfileOf, BuildWeights, Score,
+    StatsOfLink, EquippedScore, UpgradeContext, Deposit, SellTime, deals, RefreshUI, QueueEvaluate,
+    PAD, FRAME_W, MAX_LEVEL). Fehlt etwas, dort ergänzen.
+  - `db` und `ui` kommen über `Market.Bind(function(d, u) db, ui = d, u end)`; `GoldFlip.lua` ruft
+    `Market.ShareState()` nach `InitDB` und nach `CreateUI`.
+  - Was `GoldFlip.lua` aus den Dateien braucht, läuft über `Market.X` (erst zur Laufzeit).
+  - Kleinere Ergänzungen in `GoldFlip.lua` weiterhin in `do ... end`-Blöcke packen.
+  - Prüfen: `luac -l` darf in keiner Datei einen Namen als Global lesen, der nur als Local in
+    `GoldFlip.lua` existiert (sonst ist er zur Laufzeit nil).
 - **Erlaubte Globals:**
   - `GoldFlipDB`, `GoldFlipRhythmDB`, `GoldFlipExport`
   - die `SLASH_*`-Globals
@@ -60,8 +74,13 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 - Wird eine Funktion vor ihrer Definition gebraucht, eine Vorwärtsreferenz über
   `Market.Name` anlegen (Beispiel: `Market.QueueEvaluate`).
 - **SavedVariables** schreibt WoW nur bei `/reload` oder Logout.
-  - `PLAYER_LOGOUT` ruft zuerst `pcall(Market.WriteExport)` auf und danach `UnbindRhythm` und
-    `UnbindRealm`.
+  - `PLAYER_LOGOUT` bringt zuerst eine laufende Scan-Auswertung zu Ende (`pcall(Market.FlushStore)`),
+    schreibt dann den Export nur, wenn `apiExport` an ist oder `/gf export` in dieser Sitzung lief
+    (`Market.exportWanted`; sonst `GoldFlipExport = nil`), und ruft danach `UnbindRhythm` und `UnbindRealm`.
+  - **Verworfen (1.34):** Preisverlauf, Tagespreise und Abverkauf als Textzeilen speichern. An echten Daten
+    (50.000 Items) verlustfrei und halb so groß (11,2 statt 20,6 MB), aber Packen kostete etwa 0,45 s beim
+    Ausloggen und Entpacken 0,3 s beim Laden; die kleinere Datei spart nur etwa 0,2 s beim Einlesen. Nicht
+    erneut vorschlagen, solange Ladezeit wichtiger ist als Dateigröße.
   - Rhythmus-Daten liegen in `GoldFlipRhythmDB`. Fehlt das Addon `GoldFlip_Rhythmus`, gibt es
     eine Warnung und eine Sicherung.
 - **Kompatibilität:** Forever nutzt die **moderne AH-Oberfläche**. Verwendet werden
@@ -182,6 +201,15 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - das übrige Angebot aus dem Komplett-Scan (`lastScan.instant`): allein 30 Min. gültig, als
     Deckel 6 Std. (`deal.capped`).
   - Auctionator, wenn der Median mehr als das 2-fache (exakt) bzw. 3-fache beträgt (`deal.apCap`).
+- **Scan-Auswertung in Häppchen (ab 1.34):** `FinishScanBody` legt einen Job an (`Market.StoreBegin`,
+  in `scan.job`), `Market.RunStore` verarbeitet je Bild etwa 8 ms (`debugprofilestop`, ohne Uhr 2000 Items)
+  über `Market.StoreStep`, danach `Market.FinishScanTail` (`StoreDone` tauscht erst dann `lastScan` aus,
+  dann Evaluate, Meldung, Gilde). Alle Häppchen nutzen dieselbe Scan-Zeit `job.now`. `Market.FlushStore`
+  bringt einen laufenden Job sofort zu Ende: in `StartScan`, `PLAYER_LOGOUT`, `/gf export`, `ClearResults`,
+  „Preisverlauf löschen“ und `Market.GuildImport`. Wer neue Stellen ergänzt, die Verlauf, Tagespreise,
+  Rhythmus oder Abverkauf schreiben, ruft vorher `Market.FlushStore()`. Vorschauen während des Scans bleiben
+  synchron (`StoreResults`). `Market.CheckWatch` baut den Preisindex nur bei nicht leerer Merkliste.
+  Gemessen (30.000 Items, Desktop-Lua): längstes Bild 30–50 ms statt rund 260 ms.
 
 ### GoldFlip.lua – Oberfläche
 - `FRAME_H` 654, zweizeilige Fußzeile (`f.status2`).
@@ -198,9 +226,10 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 - Das Format ist `schema: 1`. `GoldFlipAPI.v1` bietet `Version`, `Sections`, `Get` und `Meta`.
 - **Gezielte Abfragen (ab 1.33):** `GoldFlipAPI.v1.GetPrice/GetDeal/GetSellSuggestion/GetRhythm/GetUpgrade(item)`
   und `RegisterCallback/UnregisterCallback` (Ereignis `SCAN_FINISHED` aus `FinishScanBody` über
-  `Market.FireCallbacks`). Die Funktionen liegen in der Tabelle `A` im Export-Block (eine Tabelle statt
-  vieler Locals: die Dateiebene steht bei 190 von 200). Doku in der README.
-- Befehle: `/gf export` startet den Export, `/gf minimap` holt den Minimap-Knopf zurück,
+  `Market.FireCallbacks`). Export und Schnittstelle stehen in `Api.lua`; Handwerk, Verkaufen und eigene
+  Auktionen holt der Export über `Market.CraftRows/StockRows/OwnRows`. Doku in der README.
+- Befehle: `/gf export` erzeugt den Export einmalig (der Schalter `apiExport` ist ab 1.34 standardmäßig aus;
+  ein alter Spielstand wird einmalig umgestellt, `db.exportOptIn`), `/gf minimap` holt den Minimap-Knopf zurück,
   `/gf daten` gibt Diagnosedaten aus.
 
 ### Ledger.lua
@@ -237,12 +266,14 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
   - Ein Wert erscheint erst ab 2 Fenstern.
-- **Gilde (ab 1.34, Branch `gilden-austausch`):** `GuildModule` in GoldFlip.lua (eigene Funktion, damit
-  ihre Locals nicht zur Dateiebene zählen). Präfix `GoldFlip`, Nachrichten: `A|id|t|K/S|n|bytes`
+- **Gilde (ab 1.34, Branch `gilden-austausch`):** in `Guild.lua`. Präfix `GoldFlip`, Nachrichten: `A|id|t|K/S|n|bytes`
   (Ankündigung, Gilde), `L` (wer hat was, Gilde), `R|Ziel|id` (Anfrage, Gilde), `D|id|nr|gesamt|daten`
-  (Flüstern an den Anfragenden). Archiv `db.scanArchive` (Realm-Feld, 6 Scans / 7 Tage, im Dauerscan einer je
-  30 Min., nur `L.IsSeasonal`-Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
-  1,5/s, bei Drosselung durch das Spiel 3 s Pause. Übernahme `Market.GuildImport`: nur angefragte Daten,
+  (Flüstern an den Anfragenden). Archiv `db.scanArchive` (Realm-Feld, nur mit Gilde, 6 Scans / 7 Tage; ein
+  normaler Scan höchstens alle 30 Min., das vorhandene Abbild bleibt dabei gültig, weil es schon angekündigt
+  sein kann; nur `L.IsSeasonal`-Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
+  1,5/s; nur echte Drosselung (Ergebnis 3/8 bzw. false) wird wiederholt, höchstens 10-mal, andere Fehler
+  werden verworfen. Automatisch geholt wird je Absender höchstens alle 30 Min.; Stücke mit ungültiger
+  Nummer werden ignoriert. Übernahme `Market.GuildImport`: nur angefragte Daten,
   Preise außerhalb Median ×10 / ÷10 verworfen; Preisverlauf nur, wenn neuer als `db.lastRecordAt`;
   `L.RecordDaily`, `L.RecordSeasonShared` (vergangene Tage in `s.ext`, ausgewertet von `L.FinalizeShared`
   nach 2 Min. Ruhe und beim Speichern), `L.RecordCoverageShared` → `db.coverageShared` (in der Ablage
@@ -273,11 +304,18 @@ bash dev/tests/run_tests.sh
 Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
 (1. Argument Addon-Ordner, 2. Argument Testordner).
 
+- **Laden in Tests:** Die Harnesses laden die Addon-Dateien in TOC-Reihenfolge über
+  `for _, f in ipairs(tocFiles()) do ... end` bzw. `mainChunk(arg[1])` (Hauptdatei und alle Dateien
+  danach, für Tests, die sie mehrfach laden), beides in `stubs.lua`. Neue Dateien in der TOC werden
+  so automatisch mitgeladen. `harness3b` hat eigene Stubs und liest die TOC selbst.
 - **Stub-Eigenheit:** Stub-Frames geben für **jedes unbekannte Feld eine Funktion** zurück.
   Zustand deshalb nicht als Feld auf Frames ablegen (`ui.foo`). Stattdessen lokale Upvalues
   oder `Market.foo` verwenden, und in Tests `rawget(frame, "feld")` nehmen.
+- **Neu laden im Test:** `fire()` erreicht alle je erzeugten Frames, auch die einer früheren Sitzung
+  (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
+  Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..57`.
+  Run-Skripten erweitern; dort steht jeweils `4..58`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

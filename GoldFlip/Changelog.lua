@@ -11,6 +11,12 @@ ns.CHANGELOG = {
         "In der Scan-Abdeckung markiert ein violetter Punkt Stunden mit Daten aus der Gilde.",
         "Fußzeile: \"Gilde: 19:42 von Bob erhalten\" bzw. \"an Bob gesendet\" zeigt den letzten Austausch; "
             .. "ein Klick öffnet die Scans aus der Gilde.",
+        "Schneller: Am Ende eines großen Scans ruckelt das Spiel nicht mehr. Die Auswertung läuft in kleinen "
+            .. "Häppchen; beim Ausloggen oder vor dem nächsten Scan wird sie sofort fertig gespeichert.",
+        "Der Export für die REST-Schnittstelle ist jetzt standardmäßig aus. Er machte die gespeicherte Datei etwa "
+            .. "doppelt so groß und das Ausloggen langsamer. Bei Bedarf: Einstellungen > Allgemein > Schnittstelle "
+            .. "oder einmalig /gf export.",
+        "Fehler behoben: Im Export fehlten Handwerk, Verkaufen und eigene Auktionen.",
     } },
     { version = "1.33.0", items = {
         "Vendor-Flips: neuer Regler \"Vendor-Flips anzeigen ab\" (Einstellungen > Flips) mit feinen Schritten: "

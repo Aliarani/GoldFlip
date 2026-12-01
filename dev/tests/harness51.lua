@@ -8,7 +8,7 @@ function UnitLevel() return 56 end
 function GetInventoryItemLink() return nil end
 C_Item.GetItemInfoInstant = function(x) if type(x) == "number" then return x, "", "", "", 0, 7, 0 end end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 local L = ns.L
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB

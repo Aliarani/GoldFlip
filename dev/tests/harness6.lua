@@ -4,7 +4,7 @@ function UnitClass() return "Magier", "MAGE", 8 end
 function UnitLevel() return 60 end
 function GetInventoryItemLink() return nil end
 local ns = {}
-local function load() for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
 load(); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 local F = GoldFlipFrame

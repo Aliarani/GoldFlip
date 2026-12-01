@@ -28,7 +28,7 @@ C_SpecializationInfo = {
 }
 C_ClassTalents, C_Traits = {}, {}
 local ns = {}
-local function load() for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
 
 -- Gespeichert ist noch das falsche "Heilig"
 GoldFlipDB = { upgrade = { class = "PALADIN", spec = "HOLY", profile = "DEF", level = 54, initialized = true } }

@@ -26,7 +26,7 @@ function GetTalentInfo(i, j, _, _, group)
   return "T" .. j, "icon", 1, j, r, 5
 end
 local ns = {}
-local function load() for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
 
 -- A) Dein Fall: neues Format, moderne Abfrage sagt fälschlich 1
 GoldFlipDB = nil

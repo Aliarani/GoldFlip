@@ -9,17 +9,18 @@ function UnitName(u) if u == "player" then return "Aliarani" end end
 function GetInventoryItemLink() return nil end
 function IsInGuild() return true end
 C_Item.GetItemInfoInstant = function(x) if type(x) == "number" then return x, "", "", "", 0, 7, 0 end end
-local sent, throttleNext = {}, 0
+local sent, throttleNext, failNext = {}, 0, nil
 C_ChatInfo = {
   RegisterAddonMessagePrefix = function(p) C_ChatInfo.prefix = p return true end,
   SendAddonMessage = function(prefix, text, channel, target)
     if throttleNext > 0 then throttleNext = throttleNext - 1 return 3 end -- vom Spiel gedrosselt
+    if failNext then local c = failNext; failNext = nil return c end      -- anderer Fehler (z. B. offline)
     sent[#sent + 1] = { prefix = prefix, text = text, channel = channel, target = target }
     return 0
   end,
 }
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 local M = ns.Market
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
@@ -52,7 +53,9 @@ local a = find("^A|")
 assert(a and a.channel == "GUILD" and a.text:find("|S|2|"), "angekündigt: " .. tostring(a and a.text))
 local myId = d.scanArchive[1].id
 -- Dauerscan-Schutz: ein zweiter Scan kurz danach ersetzt das Abbild
+local firstId = myId
 CLOCK = CLOCK + 600; scanWith({ [500] = 1100, [501] = 2100 })
+assert(d.scanArchive[1].id == firstId, "angekündigtes Abbild bleibt gültig (Dauerscan ersetzt es nicht)")
 assert(#d.scanArchive == 1, "höchstens ein Abbild je 30 Minuten")
 myId = d.scanArchive[1].id
 
@@ -170,4 +173,41 @@ assert(M.GuildRequest(ghost) == false, "nicht doppelt")
 CLOCK = CLOCK + 700
 M.GuildPurge()
 assert(not M.Guild.downloads["Geist:42"], "aufgegeben")
+-- unzustellbare Nachricht (kein Drosseln) wird verworfen und blockiert nichts
+d.settings.guildShare = true
+before = #sent
+failNext = 6 -- TargetRequired
+M.GuildSend("WHISPER", "Weg-Everlook", "D|1|1|1|x")
+M.GuildSend("GUILD", nil, "L")
+run(5)
+assert(#sent == before + 1 and sent[#sent].text == "L", "verworfen, die nächste Nachricht geht raus")
+-- automatisch höchstens alle 30 Minuten je Absender
+before = #sent
+local t2 = CLOCK + 60
+msg(string.format("A|%d|%d|S|3|30", t2, t2), "GUILD", "Bob-Everlook")
+assert(not find("^R|Bob|" .. t2 .. "$"), "Bob vor weniger als 30 Minuten automatisch geholt: nicht schon wieder")
+-- Stücknummern außerhalb des Bereichs werden ignoriert
+local g2 = { from = "Zed", id = 99, t = CLOCK, n = 1 }
+assert(M.GuildRequest(g2))
+msg("D|99|0|2|abc", "WHISPER", "Zed-Everlook")
+msg("D|99|3|2|abc", "WHISPER", "Zed-Everlook")
+assert(M.Guild.downloads["Zed:99"].got == 0, "ungültige Stücke zählen nicht")
+msg("D|99|1|2|1:::a:b;", "WHISPER", "Zed-Everlook")
+msg("D|99|2|3|xx", "WHISPER", "Zed-Everlook")
+assert(M.Guild.downloads["Zed:99"].got == 1, "Gesamtzahl darf sich nicht ändern")
+-- Zwischenspeicher der Stufen: gerundete Ziele, gleiche Tabelle
+local protS
+for _, sp in ipairs(ns.CLASSES.PALADIN.specs) do if sp.id == "PROT" then protS = sp end end
+local c1 = { hit = 4.4424, shit = 1.18, exp = 4.44, exp2 = 4.44, def = 391.2 }
+local c2 = { hit = 4.4431, shit = 1.21, exp = 4.43, exp2 = 4.43, def = 390.8 }
+local t1 = ns.TiersFor(protS, c1)
+assert(t1 == ns.TiersFor(protS, c2) and t1.hit[1][1] == 4.4 and t1.def[1][1] == 391, "gerundet und wiederverwendet")
+-- Tagesniveaus bleiben nach Zeit geordnet, auch wenn ein älterer Tag nachträglich ausgewertet wird
+local db3 = { season = {} }
+L.RecordSeason(db3, "500:0:0:0", 500, 1000, 10, at(29, 12))
+L.FinalizeSeasonDays(db3, at(30, 12))
+L.RecordSeasonShared(db3, "500:0:0:0", 500, 1000, 10, at(20, 12)) -- kein offener Tag: wird zum offenen Tag
+L.FinalizeSeasonDays(db3, at(30, 12))
+local lv = db3.season["500:0:0:0"].lv
+assert(#lv == 2 and lv[1].t < lv[2].t, "nach Zeit geordnet")
 print("ALLE GILDEN-TESTS OK")

@@ -7,7 +7,7 @@ function GetInventoryItemLink() return nil end
 local CLASS = { [100] = 7, [200] = 2, [300] = 7, [400] = 0 }
 C_Item.GetItemInfoInstant = function(x) if type(x) == "number" then return x, "", "", "", 0, CLASS[x] or 15, 0 end end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 local F = GoldFlipFrame

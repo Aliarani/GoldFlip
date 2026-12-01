@@ -7,7 +7,7 @@ local realm, faction = "Everlook", "Alliance"
 function GetRealmName() return realm end
 function UnitFactionGroup() return faction end
 local ns = {}
-local function load() for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
 local function relog() fire("PLAYER_LOGOUT"); load(); fire("PLAYER_LOGIN"); run(4) end
 
 -- Alte Daten aus Version 1.14 (alles in einem Topf)

@@ -22,7 +22,7 @@ C_AuctionHouse.RequestMoreBrowseResults = function() C_Timer.After(0.3, deliver)
 local clock = 0
 function debugprofilestop() clock = clock + 5; return clock end -- jede Messung "kostet" 5 ms
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(5)
 local d = GoldFlipDB
 local F = GoldFlipFrame

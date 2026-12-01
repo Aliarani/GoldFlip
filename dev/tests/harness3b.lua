@@ -138,7 +138,17 @@ local ns = {}
 assert(loadfile(arg[1] .. "/Theme.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Specs.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Ledger.lua"))("GoldFlip", ns)
-local main = assert(loadfile(arg[1] .. "/GoldFlip.lua"))
+-- GoldFlip.lua und die Dateien danach in TOC-Reihenfolge (dieser Test hat eigene Stubs)
+local main
+do
+  local chunks, started = {}, false
+  for line in io.lines(arg[1] .. "/GoldFlip.toc") do
+    local f = string.match(line, "^([%w_]+)%.lua%s*$")
+    if f == "GoldFlip" then started = true end
+    if f and started then chunks[#chunks + 1] = assert(loadfile(arg[1] .. "/" .. f .. ".lua")) end
+  end
+  main = function(...) for _, c in ipairs(chunks) do c(...) end end
+end
 local function chunk() main("GoldFlip", ns) end
 chunk(); fire("ADDON_LOADED", "GoldFlip")
 local d = GoldFlipDB

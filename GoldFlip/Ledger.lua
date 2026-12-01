@@ -562,10 +562,16 @@ L.WEEKDAYS_SHORT = { [0] = "So", "Mo", "Di", "Mi", "Do", "Fr", "Sa" }
 local SEASON_CLASSES = { [0] = true, [5] = true, [7] = true } -- Verbrauch, Reagenz, Handwerk
 local MIN_GAP = 20 * 60
 
+local seasonalCache = {}
 function L.IsSeasonal(itemID)
+    local c = seasonalCache[itemID]
+    if c ~= nil then return c end
     if not C_Item.GetItemInfoInstant then return false end
     local ok, _, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemID)
-    return ok and SEASON_CLASSES[classID] == true
+    if not ok or classID == nil then return false end -- unbekannt: nicht merken, später nochmal
+    c = SEASON_CLASSES[classID] == true
+    seasonalCache[itemID] = c
+    return c
 end
 
 -- Mindestabstand zwischen zwei Aufzeichnungen, außer es hat eine neue Stunde begonnen:
@@ -672,9 +678,20 @@ do
             Add(s.w[day.w], clamp(level - median(ref)), qclamp(qlevel - median(refq)))
         end
         s.lv[#s.lv + 1] = { t = t, p = level, q = qlevel }
+        -- nach Zeit ordnen: nachträglich ausgewertete Tage (Gilde) sollen nicht die jüngsten verdrängen
+        if #s.lv > 1 and s.lv[#s.lv - 1].t > t then table.sort(s.lv, function(a, b) return a.t < b.t end) end
         while #s.lv > LEVEL_KEEP do table.remove(s.lv, 1) end
     end
     L.SeasonFinalize = Finalize
+
+    local partsT, partsD, partsW, partsH
+    local function DateParts(t)
+        if t ~= partsT then
+            partsT, partsD = t, tonumber(date("%Y%m%d", t))
+            partsW, partsH = tonumber(date("%w", t)), tonumber(date("%H", t))
+        end
+        return partsD, partsW, partsH
+    end
 
     function L.RecordSeason(db, key, itemID, price, qty, t)
         if type(db.season) ~= "table" then db.season = {} end
@@ -698,10 +715,9 @@ do
         local k = math.max(1 / a.n, 0.15) -- erst Mittelwert, später gleitend
         a.p = a.p and (a.p + (price - a.p) * k) or price
         a.q = a.q and (a.q + (qty - a.q) * k) or qty
-        local d = tonumber(date("%Y%m%d", t)) -- lokales Datum
+        local d, wd, hour = DateParts(t) -- lokales Datum, Wochentag, Stunde
         if s.day and s.day.d ~= d then Finalize(s) end
-        if not s.day then s.day = { d = d, t = t, w = tonumber(date("%w", t)), h = {} } end
-        local hour = tonumber(date("%H", t))
+        if not s.day then s.day = { d = d, t = t, w = wd, h = {} } end
         local c = s.day.h[hour]
         if c then
             c.n = c.n + 1
@@ -787,11 +803,11 @@ do
     function L.SeasonFactor(db, key, t)
         local s = db.season and db.season[key]
         if type(s) ~= "table" or s.v ~= 2 then return nil end
-        t = t or time()
+        local _, wd, hour = DateParts(t or time())
         local f, used = 0, false
-        local hm, _, hsig = Stats(s.h[tonumber(date("%H", t))], HOUR_MIN)
+        local hm, _, hsig = Stats(s.h[hour], HOUR_MIN)
         if hsig then f, used = f + hm, true end
-        local wm, _, wsig = Stats(s.w[tonumber(date("%w", t))], DAY_MIN)
+        local wm, _, wsig = Stats(s.w[wd], DAY_MIN)
         if wsig then f, used = f + wm, true end
         if not used then return nil end
         f = exp(f)
@@ -1367,7 +1383,7 @@ local function closeWindow(e, t)
     local span = t - (e.ws or t)
     if span >= VEL_WINDOW then
         e.r = e.r or {}
-        table.insert(e.r, (e.acc or 0) / span * 86400)
+        table.insert(e.r, math.floor((e.acc or 0) / span * 86400 * 1000 + 0.5) / 1000)
         while #e.r > VEL_KEEP do table.remove(e.r, 1) end
         e.span = (e.span or 0) + span
         e.ws, e.acc = t, 0

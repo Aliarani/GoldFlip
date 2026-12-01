@@ -36,7 +36,7 @@ end
 function GetInventoryItemLink() return nil end
 
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 
 -- Erkennung der Schlüssel
 assert(ns.WeaponSkillOf("ITEM_MOD_SWORDS_SHORT") == "ws:7", "Schwerter")

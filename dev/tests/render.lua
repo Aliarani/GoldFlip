@@ -13,7 +13,7 @@ local oldInfo = C_Item.GetItemInfo
 local NAMES = { "Runenstoff", "Arkanitbarren", "Großer Heiltrank", "Muster: Runenstoffhose", "Winziger Welpling", "Geschwungener Dolch des Adlers" }
 C_Item.GetItemInfo = function(id) if id >= 10000 then return NAMES[id % 6 + 1] .. " " .. id, "l", 2, 40, 40, "", "", 20, "", 1, 500 end return oldInfo(id) end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "Changelog", "GoldFlip" }) do assert(loadfile(DIR .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(DIR .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(5)
 local d = GoldFlipDB
 d.tutorialSeen = true

@@ -24,7 +24,7 @@ function StaticPopup_Show(which, a1, a2, data)
   if typed then eb.t = typed; dlg.OnAccept(popupFrame, data) end
 end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame

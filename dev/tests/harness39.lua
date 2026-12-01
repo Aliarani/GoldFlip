@@ -32,7 +32,7 @@ C_Item.GetItemStats = function(link)
 end
 C_AuctionHouse.GetItemKeyInfo = function(ik) return { itemName = NAMES[ik.itemSuffix] or "Schneidenaxt" } end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 d.upgrade.spec = "RET"

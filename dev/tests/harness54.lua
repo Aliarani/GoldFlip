@@ -30,7 +30,7 @@ C_Item.GetItemStats = function(link)
   return c
 end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 
 -- Zuordnung der Client-Schlüssel
 local function keyOf(raw) for _, p in ipairs(ns.STAT_PATTERNS) do if raw:find(p[1], 1, true) then return p[2] end end end

@@ -56,7 +56,7 @@ Merkliste.
 | `/gf config` | Einstellungen |
 | `/gf tutorial` | Einführung |
 | `/gf minimap` | Minimap-Knopf zurückholen |
-| `/gf export` | Export vorbereiten (wird bei `/reload` oder Logout geschrieben) |
+| `/gf export` | Export für den REST-Server einmalig vorbereiten (wird bei `/reload` oder Logout geschrieben) |
 | `/gf daten` | Datenstand und Diagnose |
 
 **Tipp für den Rhythmus:** An einem Tag zu zwei Uhrzeiten scannen (z. B. mittags und abends).

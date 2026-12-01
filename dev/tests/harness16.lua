@@ -5,7 +5,7 @@ function UnitLevel() return 60 end
 function GetInventoryItemLink() return nil end
 C_AuctionHouse.CalculateCommodityDeposit = function(itemID) if itemID == 300 then return 1234 end error("kein Massenware") end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame

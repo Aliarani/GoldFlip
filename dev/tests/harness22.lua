@@ -28,7 +28,7 @@ C_Container = {
              hyperlink = "|cff9d9d9d|Hitem:" .. it[1] .. "|h[Weicher buschiger Schweif]|h|r" } end,
 }
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(5)
 local d = GoldFlipDB
 local function buys() local n, c, a = 0, 0, 0 for _, e in ipairs(d.ledger) do if e.kind == "BUY" then n = n + 1; c = c + e.count; a = a + e.amount end end return n, c, a end

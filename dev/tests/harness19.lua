@@ -28,7 +28,7 @@ C_TradeSkillUI = {
   GetRecipeSchematic = function(id, recraft) assert(recraft == false) return recipes[id].sch end,
 }
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame
@@ -48,6 +48,8 @@ TB.CRAFT.scripts.OnClick(TB.CRAFT)
 -- ohne AH-Preise zählt der Händlerpreis des Produkts; Materialpreise fehlen noch
 do local R0 = rows(); assert(#R0 == 2, "Händlerwert: " .. #R0)
   for _, r in ipairs(R0) do assert(r.deal.sellTo == "vendor" and not r.deal.complete and r.name.text:find("an Händler")) end end
+-- Export und Schnittstelle sehen die Handwerk-Zeilen (früher immer leer)
+assert(#GoldFlipAPI.v1.Get("deals").crafting == 2, "Handwerk im Export")
 d.craftComplete = true; TB.CRAFT.scripts.OnClick(TB.CRAFT)
 assert(#rows() == 0 and F.empty.text:find("fehlen noch Preise"))
 d.craftComplete = false

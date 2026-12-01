@@ -29,7 +29,7 @@ function GetNumSkillLines() return #skills end
 function GetSkillLineInfo(i) local s = skills[i] return s[1], s[2], s[3] end
 
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 local L = ns.L
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(8)
 local d = GoldFlipDB

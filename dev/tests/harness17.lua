@@ -13,7 +13,7 @@ C_AuctionHouse.GetNumOwnedAuctions = function() return #owned end
 C_AuctionHouse.GetOwnedAuctionInfo = function(i) return owned[i] end
 C_AuctionHouse.GetItemKeyInfo = function(ik) return { itemID = ik.itemID, itemName = "x", isCommodity = (ik.itemID == 300) } end
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame

@@ -10,9 +10,10 @@ info:
 
     **Wie die Daten hierher kommen:** WoW-Addons können kein Netzwerk öffnen. GoldFlip schreibt
     deshalb einen gegliederten Export in die gespeicherte Variable `GoldFlipExport`
-    (`WTF/Account/<Account>/SavedVariables/GoldFlip.lua`). Das Spiel schreibt diese Datei bei
-    `/reload` und beim Ausloggen. Der GoldFlip-API-Server (`goldflip_api.py`) liest sie und lädt
-    sie automatisch neu, sobald sie sich ändert. Die Schnittstelle ist darum **nur lesend** und
+    (`WTF/Account/<Account>/SavedVariables/GoldFlip.lua`). Der Export ist standardmäßig aus:
+    im Spiel unter Einstellungen → Allgemein → Schnittstelle einschalten oder einmalig `/gf export`.
+    Das Spiel schreibt diese Datei bei `/reload` und beim Ausloggen. Der GoldFlip-API-Server
+    (`goldflip_api.py`) liest sie und lädt sie automatisch neu, sobald sie sich ändert. Die Schnittstelle ist darum **nur lesend** und
     zeigt den Stand des letzten `/reload` bzw. Logouts.
 
     **Realm/Fraktion:** GoldFlip trennt Daten nach Realm und Fraktion (z. B. `Ironforge - Alliance`).

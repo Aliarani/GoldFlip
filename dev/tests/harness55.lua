@@ -50,7 +50,7 @@ function GetInventoryItemLink(_, slot)
 end
 
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 
 -- Ziele je Stufenabstand und aus einer Verteilung
 local c = ns.TargetCaps(3, 60)

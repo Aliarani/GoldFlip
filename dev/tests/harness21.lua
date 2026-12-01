@@ -35,7 +35,7 @@ local function session(opts, fn)
   GoldFlipDB = des(opts.main)
   GoldFlipRhythmDB = opts.addon and des(opts.rhythm) or nil
   local ns = {}
-  for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(DIR .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+  for _, f in ipairs(tocFiles()) do assert(loadfile(DIR .. "/" .. f .. ".lua"))("GoldFlip", ns) end
   fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(6)
   chatAll = chat
   if fn then fn(ns, GoldFlipDB, GoldFlipFrame) end

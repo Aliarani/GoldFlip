@@ -81,7 +81,7 @@ local ns = {}
 assert(loadfile(arg[1] .. "/Theme.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Specs.lua"))("GoldFlip", ns)
 assert(loadfile(arg[1] .. "/Ledger.lua"))("GoldFlip", ns)
-local main = assert(loadfile(arg[1] .. "/GoldFlip.lua"))
+local main = mainChunk(arg[1])
 main("GoldFlip", ns)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 GoldFlipDB.settings.topFirst = false -- Sortier-Tests ohne "Top-Deals oben"

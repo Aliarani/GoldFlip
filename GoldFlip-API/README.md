@@ -9,9 +9,10 @@ Client-Generator.
 
 WoW-Addons können kein Netzwerk öffnen. Darum läuft das in drei Schritten:
 
-1. **GoldFlip** sammelt alle Daten bei `/reload` und beim Ausloggen gegliedert in der
-   gespeicherten Variable `GoldFlipExport`. Mit `/gf export` bereitet es den Export sofort vor.
-   Abschalten kannst du das unter Einstellungen → Allgemein → Schnittstelle.
+1. **GoldFlip** sammelt alle Daten gegliedert in der gespeicherten Variable `GoldFlipExport`.
+   Der Export ist standardmäßig aus, weil er die Datei etwa doppelt so groß macht. Einschalten
+   kannst du ihn unter Einstellungen → Allgemein → Schnittstelle (dann bei jedem `/reload` und
+   Ausloggen), einmalig reicht `/gf export`.
 2. **WoW** schreibt die Variable in die Datei
    `WTF/Account/<Account>/SavedVariables/GoldFlip.lua`.
 3. **Dieser Server** liest die Datei und lädt sie automatisch neu, sobald sie sich ändert.

@@ -31,7 +31,7 @@ local function auctions(t) REP.list = {} for _, a in ipairs(t) do REP.list[#REP.
 local function A(id, unit, n, extra) local a = { id = id, n = n, buyout = unit * n } for k, v in pairs(extra or {}) do a[k] = v end return a end
 
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame

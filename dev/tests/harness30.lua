@@ -23,7 +23,7 @@ C_TradeSkillUI = {
   GetBaseProfessionInfo = function() return { professionName = prof } end,
 }
 local ns = {}
-for _, f in ipairs({ "Theme", "Specs", "Ledger", "GoldFlip" }) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(5)
 local d = GoldFlipDB
 local F = GoldFlipFrame

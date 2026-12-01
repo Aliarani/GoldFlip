@@ -480,7 +480,10 @@ local tierCache = setmetatable({}, { __mode = "k" })
 function ns.TiersFor(spec, caps)
     local base = ns.Tiers(spec)
     if not base or not caps then return base end
-    local key = string.format("%s/%s/%s/%s/%s", caps.hit, caps.shit, caps.exp, caps.exp2, caps.def)
+    local function r1(x) return math.floor(x * 10 + 0.5) / 10 end
+    caps = { hit = r1(caps.hit), shit = r1(caps.shit), exp = r1(caps.exp), exp2 = r1(caps.exp2),
+             def = math.floor(caps.def + 0.5) }
+    local key = string.format("%.1f/%.1f/%.1f/%.1f/%d", caps.hit, caps.shit, caps.exp, caps.exp2, caps.def)
     local byKey = tierCache[spec] or {}
     tierCache[spec] = byKey
     if byKey[key] then return byKey[key] end
