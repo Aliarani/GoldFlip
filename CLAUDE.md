@@ -344,7 +344,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..63`.
+  Run-Skripten erweitern; dort steht jeweils `4..64`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

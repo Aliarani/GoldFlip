@@ -3,6 +3,10 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.34.1", items = {
+        "Fehler behoben: Der Minimap-Knopf zeigte kein Symbol. Er ist jetzt wie die Knöpfe anderer Addons "
+            .. "(LibDBIcon) aufgebaut und zeigt wieder die Goldmünze.",
+    } },
     { version = "1.34.0", items = {
         "Neu (Test): Scans mit der Gilde teilen. Wer in der Gilde GoldFlip hat, bekommt eure kompletten "
             .. "Scans (alle Items) und füllt damit Preisverlauf, Median und Rhythmus. Ein großer Scan braucht beim "

@@ -6675,25 +6675,28 @@ local function CreateMinimapButton()
     end
     if TryLibDBIcon() then UpdateMinimapButton(); return end
     local b = CreateFrame("Button", "GoldFlipMinimapButton", Minimap)
-    b:SetSize(32, 32)
+    b:SetSize(31, 31)
     b:SetFrameStrata("MEDIUM")
     b:SetFrameLevel(math.max(8, (Minimap:GetFrameLevel() or 0) + 5))
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b:RegisterForDrag("LeftButton")
+    -- Aufbau wie LibDBIcon im Classic-Client (Questie, Bagnon … zeigen ihr Symbol auf Forever): keine
+    -- Masken. Mit SetMask (runder Ausschnitt) und einer Farbfläche als Hintergrund blieb das Symbol
+    -- unsichtbar; der Rand verdeckt die Ecken des Symbols ohnehin.
     local bg = b:CreateTexture(nil, "BACKGROUND")
-    bg:SetSize(26, 26)
-    bg:SetPoint("CENTER")
-    bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 1)
-    if bg.SetMask then pcall(bg.SetMask, bg, "Interface\\CharacterFrame\\TempPortraitAlphaMask") end
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("TOPLEFT", 7, -5)
     local icon = b:CreateTexture(nil, "ARTWORK")
     icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
-    icon:SetSize(20, 20)
-    icon:SetPoint("CENTER")
-    if icon.SetMask then pcall(icon.SetMask, icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask") end
+    icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
+    icon:SetSize(17, 17)
+    icon:SetPoint("TOPLEFT", 7, -6)
     local ring = b:CreateTexture(nil, "OVERLAY")
     ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    ring:SetSize(54, 54)
+    ring:SetSize(53, 53)
     ring:SetPoint("TOPLEFT")
+    b.icon, b.background, b.border = icon, bg, ring -- Felder wie bei LibDBIcon, Minimap-Sammler suchen danach
     b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
     b:SetScript("OnClick", function(_, button) MinimapClick(button) end)
