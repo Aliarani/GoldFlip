@@ -2434,8 +2434,9 @@ local function CreateSettings(parent)
         .. "das Ausloggen langsamer. Ohne Schalter erzeugt /gf export ihn einmalig.", "apiExport")
     EndCard()
 
-    Card("Gilde", "Scans mit der Gilde teilen: Wer GoldFlip hat, bekommt eure Scans (Handwerkswaren, Verbrauchsgüter, "
-        .. "Reagenzien) und füllt damit Preisverlauf, Median und Rhythmus. In der Scan-Abdeckung markiert ein "
+    Card("Gilde", "Scans mit der Gilde teilen: Wer GoldFlip hat, bekommt eure kompletten Scans (alle "
+        .. "Items) und füllt damit Preisverlauf, Median und Rhythmus. Ein großer Scan braucht ein paar Minuten. "
+        .. "In der Scan-Abdeckung markiert ein "
         .. "violetter Punkt Stunden mit Daten aus der Gilde. /gf gilde zeigt alle Scans der Gilde.")
     f.guildToggle = Toggle("Scans mit der Gilde teilen", "Eigene Scans anbieten und Scans von Gildenmitgliedern annehmen.",
         "guildShare")

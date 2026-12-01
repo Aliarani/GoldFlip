@@ -4,8 +4,9 @@ local _, ns = ...
 
 ns.CHANGELOG = {
     { version = "1.34.0", items = {
-        "Neu (Test): Scans mit der Gilde teilen. Wer in der Gilde GoldFlip hat, bekommt eure Scans "
-            .. "(Handwerkswaren, Verbrauchsgüter, Reagenzien) und füllt damit Preisverlauf, Median und Rhythmus.",
+        "Neu (Test): Scans mit der Gilde teilen. Wer in der Gilde GoldFlip hat, bekommt eure kompletten "
+            .. "Scans (alle Items) und füllt damit Preisverlauf, Median und Rhythmus. Ein großer Scan braucht beim "
+            .. "Übertragen ein paar Minuten.",
         "Neue Scans aus der Gilde werden automatisch geholt, ältere im Fenster \"Scans aus der Gilde\" "
             .. "(/gf gilde oder Einstellungen > Allgemein > Gilde).",
         "In der Scan-Abdeckung markiert ein violetter Punkt Stunden mit Daten aus der Gilde.",

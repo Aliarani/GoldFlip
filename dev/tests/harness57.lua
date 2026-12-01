@@ -64,11 +64,11 @@ local before = #sent
 msg("L", "GUILD", "Bob-Everlook"); run(6)
 assert(#sent > before and find("^A|" .. myId .. "|"), "Antwort auf die Frage")
 
--- Anfrage nach meinem Scan: Daten per Flüstern an Bob
+-- Anfrage nach meinem Scan: Daten über den Gildenkanal (Forever hängt Nachnamen an, Flüstern ist unsicher)
 before = #sent
 msg("R|Aliarani|" .. myId, "GUILD", "Bob-Everlook"); run(2)
 local dmsg = find("^D|" .. myId .. "|1|1|")
-assert(dmsg and dmsg.channel == "WHISPER" and dmsg.target == "Bob-Everlook", "Daten per Flüstern")
+assert(dmsg and dmsg.channel == "GUILD" and dmsg.target == nil, "Daten über den Gildenkanal")
 -- Anfrage an jemand anderen: keine Antwort
 before = #sent
 msg("R|Carla|" .. myId, "GUILD", "Bob-Everlook"); run(2)

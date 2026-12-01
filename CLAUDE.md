@@ -272,11 +272,15 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `L.Velocity` wertet Messfenster aus (3 h, Lücke höchstens 2 d, höchstens 9 Fenster) und
     nimmt den Median.
   - Ein Wert erscheint erst ab 2 Fenstern.
-- **Gilde (ab 1.34, Branch `gilden-austausch`):** in `Guild.lua`. Präfix `GoldFlip`, Nachrichten: `A|id|t|K/S|n|bytes`
+- **Gilde (ab 1.34, Branch `gilden-austausch`, komplette Scans in `gilden-komplettscans`):** in `Guild.lua`. Präfix `GoldFlip`, Nachrichten: `A|id|t|K/S|n|bytes`
   (Ankündigung, Gilde), `L` (wer hat was, Gilde), `R|Ziel|id` (Anfrage, Gilde), `D|id|nr|gesamt|daten`
-  (Flüstern an den Anfragenden). Archiv `db.scanArchive` (Realm-Feld, nur mit Gilde, 6 Scans / 7 Tage; ein
+  (über den Gildenkanal; Flüstern wird nur noch angenommen). **Namen:** Forever schickt als Absender
+  „Vorname Nachname“ (z. B. „Malthael Nachtbann“), `UnitName` liefert nur den Vornamen. Verglichen wird darum
+  nur der Vorname (`baseName`, `isMe`): eigene Nachrichten, Ziel einer Anfrage. Läuft eine Übertragung schon
+  (`G.sending[id]`), wird nicht doppelt gesendet; wer mitten drin fragt, liest mit. Ohne Stück 25 s lang fragt
+  der Empfänger erneut (höchstens 3-mal, `Watch`). Archiv `db.scanArchive` (Realm-Feld, nur mit Gilde, 6 Scans / 7 Tage; ein
   normaler Scan höchstens alle 30 Min., das vorhandene Abbild bleibt dabei gültig, weil es schon angekündigt
-  sein kann; nur `L.IsSeasonal`-Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
+  sein kann; alle Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
   1,5/s; nur echte Drosselung (Ergebnis 3/8 bzw. false) wird wiederholt, höchstens 10-mal, andere Fehler
   werden verworfen. Automatisch geholt wird je Absender höchstens alle 30 Min.; Stücke mit ungültiger
   Nummer werden ignoriert. Übernahme `Market.GuildImport`: nur angefragte Daten,
@@ -321,7 +325,7 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..59`.
+  Run-Skripten erweitern; dort steht jeweils `4..60`.
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

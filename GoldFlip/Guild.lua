@@ -10,16 +10,18 @@ local RefreshUI, QueueEvaluate = core.RefreshUI, core.QueueEvaluate
 local db, ui
 Market.Bind(function(d, u) db, ui = d, u end)
 
--- Nach jedem vollständigen Markt-Scan landet ein kompaktes Abbild (nur Handwerkswaren, Verbrauchsgüter,
--- Reagenzien: die zählen für Rhythmus und Preise) im Archiv (db.scanArchive, je Realm, höchstens
--- 6 Scans aus 7 Tagen; im Dauerscan höchstens einer je 30 Minuten). GoldFlip kündigt es im Gildenkanal
--- an (unsichtbare Addon-Nachricht "A"). Wer es haben will, fragt per Gildenkanal ("R" mit Zielname),
--- die Daten kommen per Flüstern in Stücken ("D"). Beim Einloggen fragt GoldFlip, wer was hat ("L").
+-- Nach jedem vollständigen Markt-Scan landet ein kompaktes Abbild aller Items im Archiv (db.scanArchive,
+-- je Realm, höchstens 6 Scans aus 7 Tagen; im Dauerscan höchstens einer je 30 Minuten). GoldFlip kündigt
+-- es im Gildenkanal an (unsichtbare Addon-Nachricht "A"). Wer es haben will, fragt per Gildenkanal ("R" mit
+-- Zielname), die Daten kommen in Stücken ("D") ebenfalls über den Gildenkanal: Forever hängt an Namen einen
+-- Nachnamen an ("Malthael Nachtbann"), ein Flüstern an diesen Namen ist nicht sicher zustellbar. Wer
+-- mitten in einer laufenden Übertragung fragt, liest mit; fehlen danach Stücke, fragt er erneut.
+-- Beim Einloggen fragt GoldFlip, wer was hat ("L").
 -- Eine eigene Drossel hält das Sendetempo (Stoß von 8, dann 1,5 Nachrichten pro Sekunde); meldet das
 -- Spiel eine Drosselung, wird später erneut gesendet. Übernommen wird nur von Gildenmitgliedern und nur,
 -- was angefragt wurde; Preise weit außerhalb des eigenen Medians werden verworfen.
 local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 8, 1.5
-local G = { list = {}, out = {}, downloads = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
+local G = { list = {}, out = {}, downloads = {}, sending = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
 Market.Guild = G
 
 local DIG = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -47,6 +49,11 @@ local function d62(str)
 end
 local function me() return UnitName and UnitName("player") or "?" end
 local function shortName(sender) return (string.match(sender or "", "^([^%-]+)")) or sender end
+-- Forever zeigt Namen mit Nachnamen ("Malthael Nachtbann"), UnitName liefert nur "Malthael": verglichen
+-- wird deshalb nur der Vorname
+local function baseName(n) return (string.match(n or "", "^([^%s%-]+)")) or n end
+local function isMe(n) return baseName(n) == baseName(me()) end
+Market.GuildBaseName = baseName
 
 -- Liste { id, l, s, p, q } -> Text ("ID-Abstand:Stufe:Suffix:Preis:Menge;" in Basis 62)
 function Market.GuildEncode(list)
@@ -102,7 +109,8 @@ local function Pump()
     G.refill = now
     while G.tokens >= 1 and #G.out > 0 do
         if not SendRaw(G.out[1]) then G.tokens = 0; G.backoff = now break end -- gedrosselt: später nochmal
-        table.remove(G.out, 1)
+        local m = table.remove(G.out, 1)
+        if m.id then G.sending[m.id] = (G.sending[m.id] or 1) - 1 end
         G.tokens = G.tokens - 1
     end
     if #G.out > 0 then
@@ -110,8 +118,9 @@ local function Pump()
         C_Timer.After(G.backoff == now and 3 or 0.5, Pump)
     end
 end
-local function Send(channel, target, text)
-    G.out[#G.out + 1] = { channel = channel, target = target, text = text }
+local function Send(channel, target, text, id)
+    G.out[#G.out + 1] = { channel = channel, target = target, text = text, id = id }
+    if id then G.sending[id] = (G.sending[id] or 0) + 1 end
     if not G.pumping then Pump() end
 end
 Market.GuildSend = Send
@@ -138,7 +147,7 @@ function Market.GuildArchive(results, complete)
     local list = {}
     for _, r in ipairs(results or {}) do
         local ik = r.itemKey
-        if ik and ik.itemID and r.minPrice and r.minPrice > 0 and ns.L.IsSeasonal(ik.itemID) then
+        if ik and ik.itemID and r.minPrice and r.minPrice > 0 then
             list[#list + 1] = { id = ik.itemID, l = ik.itemLevel or 0, s = ik.itemSuffix or 0, p = r.minPrice,
                                 q = r.totalQuantity or 0 }
         end
@@ -239,13 +248,34 @@ function Market.GuildPurge()
     end
 end
 
+-- Kommt 25 Sekunden lang kein Stück (Übertragung vorbei, Stücke verpasst, Absender beschäftigt), erneut
+-- fragen; nach 3 Versuchen aufgeben
+local function Watch(key)
+    C_Timer.After(25, function()
+        local dl = G.downloads[key]
+        if not dl then return end
+        if GetTime() - dl.lastAt >= 25 then
+            dl.tries = dl.tries + 1
+            if dl.tries > 3 then
+                G.downloads[key] = nil
+                if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+                return
+            end
+            dl.lastAt = GetTime()
+            Send("GUILD", nil, string.format("R|%s|%d", dl.entry.from, dl.entry.id))
+        end
+        Watch(key)
+    end)
+end
+
 function Market.GuildRequest(entry)
     if not enabled() or not entry then return false end
     Market.GuildPurge()
-    local dl = G.downloads[entry.from .. ":" .. entry.id]
-    if dl then return false end
-    G.downloads[entry.from .. ":" .. entry.id] = { entry = entry, parts = {}, got = 0, started = time() }
+    local key = entry.from .. ":" .. entry.id
+    if G.downloads[key] then return false end
+    G.downloads[key] = { entry = entry, parts = {}, got = 0, started = time(), lastAt = GetTime(), tries = 0 }
     Send("GUILD", nil, string.format("R|%s|%d", entry.from, entry.id))
+    Watch(key)
     if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
     return true
 end
@@ -262,7 +292,7 @@ Market.GuildImported = Imported
 
 local function OnMessage(text, channel, sender)
     local from = shortName(sender)
-    if from == me() or not db then return end
+    if isMe(from) or not db then return end -- eigene Nachrichten (der Gildenkanal schickt sie zurück)
     local kind = string.sub(text, 1, 1)
     Market.GuildPurge()
     if kind == "A" and channel == "GUILD" then
@@ -297,26 +327,28 @@ local function OnMessage(text, channel, sender)
         end)
     elseif kind == "R" and channel == "GUILD" then
         local target, id = string.match(text, "^R|([^|]+)|(%d+)$")
-        if target ~= me() or not enabled() then return end
+        if not isMe(target) or not enabled() then return end
         for _, e in ipairs(db.scanArchive or {}) do
             if e.id == tonumber(id) then
                 Market.GuildRemember("out", from, e.t, e.n)
+                -- läuft schon: wer jetzt fragt, liest mit (und fragt danach nach, falls Stücke fehlen)
+                if (G.sending[e.id] or 0) > 0 then break end
                 local total = math.ceil(#e.data / CHUNK)
                 for i = 1, total do
-                    Send("WHISPER", sender, string.format("D|%d|%d|%d|%s", e.id, i, total,
-                        string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)))
+                    Send("GUILD", nil, string.format("D|%d|%d|%d|%s", e.id, i, total,
+                        string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)), e.id)
                 end
                 break
             end
         end
-    elseif kind == "D" and channel == "WHISPER" then
+    elseif kind == "D" and (channel == "GUILD" or channel == "WHISPER") then -- Flüstern: ältere Testversion
         local id, seq, total, payload = string.match(text, "^D|(%d+)|(%d+)|(%d+)|(.*)$")
         local dl = id and G.downloads[from .. ":" .. id]
         if not dl then return end -- nicht angefragt: verwerfen
         seq, total = tonumber(seq), tonumber(total)
         if seq < 1 or seq > total or total > 5000 or (dl.total and dl.total ~= total) then return end
         if not dl.parts[seq] then dl.parts[seq], dl.got = payload, dl.got + 1 end
-        dl.last = time()
+        dl.last, dl.lastAt = time(), GetTime()
         dl.total = total
         if dl.got >= total then
             G.downloads[from .. ":" .. id] = nil
