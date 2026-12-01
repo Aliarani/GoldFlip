@@ -1060,7 +1060,7 @@ L.TimeLabel = TimeLabel
 -- nichts doppelt gespeichert wird.
 
 L.REALM_FIELDS = { "history", "log", "ledger", "seenMail", "daily",
-                   "velocity", "watch", "scanArchive", "guildImported" }
+                   "velocity", "watch", "scanArchive", "guildImported", "guildSeen" }
 -- Rhythmus und Scan-Abdeckung liegen in einer eigenen Datei (siehe unten)
 L.RHYTHM_FIELDS = { "season", "coverage" }
 

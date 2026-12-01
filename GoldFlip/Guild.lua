@@ -21,7 +21,7 @@ Market.Bind(function(d, u) db, ui = d, u end)
 -- Spiel eine Drosselung, wird später erneut gesendet. Übernommen wird nur von Gildenmitgliedern und nur,
 -- was angefragt wurde; Preise weit außerhalb des eigenen Medians werden verworfen.
 local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 8, 1.5
-local G = { list = {}, out = {}, downloads = {}, sending = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
+local G = { list = {}, out = {}, downloads = {}, sending = {}, queued = {}, tokens = BURST, lastAnnounce = 0, lastList = 0 }
 Market.Guild = G
 
 local DIG = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -104,13 +104,17 @@ local function SendRaw(m)
 end
 local function Pump()
     G.pumping = false
+    if G.paused then return end -- Ladebildschirm: nichts ins Leere senden, danach geht es weiter
     local now = GetTime and GetTime() or time()
     G.tokens = math.min(BURST, G.tokens + (now - (G.refill or now)) * RATE)
     G.refill = now
     while G.tokens >= 1 and #G.out > 0 do
         if not SendRaw(G.out[1]) then G.tokens = 0; G.backoff = now break end -- gedrosselt: später nochmal
         local m = table.remove(G.out, 1)
-        if m.id then G.sending[m.id] = (G.sending[m.id] or 1) - 1 end
+        if m.id then
+            G.sending[m.id] = (G.sending[m.id] or 1) - 1
+            if m.seq and G.queued[m.id] then G.queued[m.id][m.seq] = nil end
+        end
         G.tokens = G.tokens - 1
     end
     if #G.out > 0 then
@@ -118,9 +122,10 @@ local function Pump()
         C_Timer.After(G.backoff == now and 3 or 0.5, Pump)
     end
 end
-local function Send(channel, target, text, id)
-    G.out[#G.out + 1] = { channel = channel, target = target, text = text, id = id }
+local function Send(channel, target, text, id, seq)
+    G.out[#G.out + 1] = { channel = channel, target = target, text = text, id = id, seq = seq }
     if id then G.sending[id] = (G.sending[id] or 0) + 1 end
+    if id and seq then G.queued[id] = G.queued[id] or {}; G.queued[id][seq] = true end
     if not G.pumping then Pump() end
 end
 Market.GuildSend = Send
@@ -156,7 +161,11 @@ function Market.GuildArchive(results, complete)
     local entry = { id = now, t = now, kind = complete and "complete" or "scan", n = #list, data = Market.GuildEncode(list) }
     table.insert(arch, 1, entry)
     while #arch > KEEP do table.remove(arch) end
-    db.scanArchive = arch
+    -- in derselben Tabelle ändern: db.scanArchive zeigt auf den Realm-Ordner (eine neue Tabelle ginge
+    -- beim Speichern verloren)
+    local store = db.scanArchive
+    wipe(store)
+    for i, x in ipairs(arch) do store[i] = x end
     G.lastAnnounce = now
     Announce(entry)
 end
@@ -182,6 +191,7 @@ function Market.GuildImport(entry, data)
     ns.L.RecordCoverageShared(db, t)
     if type(db.guildImported) ~= "table" then db.guildImported = {} end
     db.guildImported[entry.from .. ":" .. entry.id] = time()
+    entry.want = nil
     Market.GuildRemember("in", entry.from, t, n)
     wipe(Market.seasonCache)
     -- Tage aus der Vergangenheit erst nach einer ruhigen Minute auswerten: so passen Scans mehrerer
@@ -248,8 +258,33 @@ function Market.GuildPurge()
     end
 end
 
--- Kommt 25 Sekunden lang kein Stück (Übertragung vorbei, Stücke verpasst, Absender beschäftigt), erneut
--- fragen; nach 3 Versuchen aufgeben
+-- Fehlende Stücke als Bereiche ("6-8,12,40-"); "a-" = ab a bis zum Ende. Passt die Liste nicht in eine
+-- Nachricht, ab der ersten Lücke. nil: noch kein Stück da (ganzen Scan anfragen).
+local function Missing(dl)
+    if not dl.total then return nil end
+    local out, i = {}, 1
+    while i <= dl.total do
+        if not dl.parts[i] then
+            local j = i
+            while j < dl.total and not dl.parts[j + 1] do j = j + 1 end
+            out[#out + 1] = (j == dl.total and i > 1 and (i .. "-")) or (j > i and (i .. "-" .. j)) or tostring(i)
+            i = j + 1
+        else
+            i = i + 1
+        end
+    end
+    local s = table.concat(out, ",")
+    if #s > 200 then s = string.match(s, "^(%d+)") .. "-" end
+    return s
+end
+local function AskFor(dl)
+    local miss = Missing(dl)
+    Send("GUILD", nil, string.format("R|%s|%d", dl.entry.from, dl.entry.id) .. (miss and miss ~= "" and ("|" .. miss) or ""))
+end
+Market.GuildMissing = Missing
+
+-- Kommt 25 Sekunden lang kein Stück (Übertragung vorbei, Stücke verpasst, Absender beschäftigt), nach den
+-- fehlenden Stücken fragen; nach 3 Versuchen aufgeben
 local function Watch(key)
     C_Timer.After(25, function()
         local dl = G.downloads[key]
@@ -262,7 +297,7 @@ local function Watch(key)
                 return
             end
             dl.lastAt = GetTime()
-            Send("GUILD", nil, string.format("R|%s|%d", dl.entry.from, dl.entry.id))
+            AskFor(dl)
         end
         Watch(key)
     end)
@@ -274,6 +309,7 @@ function Market.GuildRequest(entry)
     local key = entry.from .. ":" .. entry.id
     if G.downloads[key] then return false end
     G.downloads[key] = { entry = entry, parts = {}, got = 0, started = time(), lastAt = GetTime(), tries = 0 }
+    entry.want = true -- bleibt gemerkt (auch über /reload), bis der Scan übernommen ist
     Send("GUILD", nil, string.format("R|%s|%d", entry.from, entry.id))
     Watch(key)
     if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
@@ -285,6 +321,12 @@ function Market.GuildAsk()
     G.lastList = time()
     Send("GUILD", nil, "L")
     return true
+end
+
+-- bekannte Gildenscans: im Realm-Ordner (db.guildSeen), damit sie /reload überstehen
+local function List()
+    if db and type(db.guildSeen) == "table" then G.list = db.guildSeen end
+    return G.list
 end
 
 local function Imported(e) return db and type(db.guildImported) == "table" and db.guildImported[e.from .. ":" .. e.id] end
@@ -299,10 +341,11 @@ local function OnMessage(text, channel, sender)
         local id, t, k, n, size = string.match(text, "^A|(%d+)|(%d+)|(%a)|(%d+)|(%d+)$")
         if not id then return end
         local key = from .. ":" .. id
-        local isNew = not G.list[key]
-        local e = G.list[key] or { from = from, id = tonumber(id) }
+        local seen = List()
+        local isNew = not seen[key]
+        local e = seen[key] or { from = from, id = tonumber(id) }
         e.t, e.kind, e.n, e.size, e.seen = tonumber(t), k, tonumber(n), tonumber(size), time()
-        G.list[key] = e
+        seen[key] = e
         if isNew and not Imported(e) then
             local recent = time() - e.t < 7200
             if recent and db.settings.guildNotify ~= false then
@@ -318,6 +361,8 @@ local function OnMessage(text, channel, sender)
                 Market.GuildRequest(e)
             end
         end
+        -- angefangen und unterbrochen (z. B. /reload): weiter holen, sobald der Absender sich meldet
+        if not isNew and e.want and not Imported(e) and not G.downloads[key] then Market.GuildRequest(e) end
         if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
     elseif kind == "L" and channel == "GUILD" then
         if not enabled() or time() - (G.lastAnswer or 0) < 60 then return end
@@ -326,17 +371,31 @@ local function OnMessage(text, channel, sender)
             for _, e in ipairs(db.scanArchive or {}) do Announce(e) end
         end)
     elseif kind == "R" and channel == "GUILD" then
-        local target, id = string.match(text, "^R|([^|]+)|(%d+)$")
-        if not isMe(target) or not enabled() then return end
+        -- R|Ziel|id oder R|Ziel|id|Bereiche (nur die fehlenden Stücke, z. B. nach einem Ladebildschirm)
+        local target, id, ranges = string.match(text, "^R|([^|]+)|(%d+)|?([%d,%-]*)$")
+        if not target or not isMe(target) or not enabled() then return end
         for _, e in ipairs(db.scanArchive or {}) do
             if e.id == tonumber(id) then
                 Market.GuildRemember("out", from, e.t, e.n)
-                -- läuft schon: wer jetzt fragt, liest mit (und fragt danach nach, falls Stücke fehlen)
-                if (G.sending[e.id] or 0) > 0 then break end
                 local total = math.ceil(#e.data / CHUNK)
+                local want = {}
+                if ranges ~= "" then
+                    for a, dash, b in string.gmatch(ranges, "(%d+)(%-?)(%d*)") do
+                        local lo = tonumber(a)
+                        local hi = dash == "" and lo or (b ~= "" and tonumber(b) or total)
+                        for i = math.max(1, lo), math.min(total, hi) do want[i] = true end
+                    end
+                elseif (G.sending[e.id] or 0) > 0 then
+                    break -- läuft schon: wer jetzt fragt, liest mit und fragt danach nach den Lücken
+                else
+                    for i = 1, total do want[i] = true end
+                end
+                local q = G.queued[e.id] or {}
                 for i = 1, total do
-                    Send("GUILD", nil, string.format("D|%d|%d|%d|%s", e.id, i, total,
-                        string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)), e.id)
+                    if want[i] and not q[i] then -- schon in der Warteschlange: nicht doppelt
+                        Send("GUILD", nil, string.format("D|%d|%d|%d|%s", e.id, i, total,
+                            string.sub(e.data, (i - 1) * CHUNK + 1, i * CHUNK)), e.id, i)
+                    end
                 end
                 break
             end
@@ -363,8 +422,28 @@ Market.GuildOnMessage = OnMessage
 local gf = CreateFrame("Frame")
 gf:RegisterEvent("CHAT_MSG_ADDON")
 gf:RegisterEvent("PLAYER_LOGIN")
+gf:RegisterEvent("PLAYER_LEAVING_WORLD")
+gf:RegisterEvent("PLAYER_ENTERING_WORLD")
 gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
+    -- Ladebildschirm (Zonenwechsel): Senden anhalten; danach weitersenden und als Empfänger sofort nach den
+    -- Stücken fragen, die währenddessen verloren gingen
+    if event == "PLAYER_LEAVING_WORLD" then G.paused = true return end
+    if event == "PLAYER_ENTERING_WORLD" then
+        G.paused = false
+        if #G.out > 0 and not G.pumping then Pump() end
+        for _, dl in pairs(G.downloads) do
+            if dl.total and dl.got < dl.total then dl.lastAt = GetTime(); AskFor(dl) end
+        end
+        return
+    end
     if event == "PLAYER_LOGIN" then
+        -- bekannte Gildenscans überstehen /reload (Realm-Feld guildSeen); ältere als 7 Tage fallen weg
+        if db and type(db.guildSeen) == "table" then
+            for k, e in pairs(db.guildSeen) do
+                if type(e) ~= "table" or time() - (e.t or 0) > KEEP_DAYS * 86400 then db.guildSeen[k] = nil end
+            end
+            G.list = db.guildSeen
+        end
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
         C_Timer.After(20, function() if enabled() then Market.GuildAsk() end end)
         C_Timer.After(1, function() Market.RefreshGuildInfo() end)
@@ -382,7 +461,7 @@ local ROWS = 12
 function Market.RefreshGuildWindow()
     if not win or not win:IsShown() then return end
     local list = {}
-    for _, e in pairs(G.list) do list[#list + 1] = e end
+    for _, e in pairs(List()) do list[#list + 1] = e end
     table.sort(list, function(a, b) return a.t > b.t end)
     for i = 1, ROWS do
         local row, e = win.rows[i], list[i]

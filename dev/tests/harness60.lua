@@ -80,4 +80,30 @@ M.GuildRequest(M.Guild.list["Carla Stumm:" .. (t + 5)])
 run(200)
 assert(count("^R|Carla Stumm|") == 4, "eine Anfrage und drei Nachfragen: " .. count("^R|Carla Stumm|"))
 assert(not M.Guild.downloads["Carla Stumm:" .. (t + 5)], "danach aufgegeben")
+-- 6) /reload mitten im Download: eigener Scan, bekannte Gildenscans und der angefangene Download bleiben
+local doraT = t + 10
+local doraData = M.GuildEncode({ { id = 700, l = 0, s = 0, p = 3000, q = 1 }, { id = 701, l = 0, s = 0, p = 3100, q = 1 } })
+local dh = math.floor(#doraData / 2)
+msg(string.format("A|%d|%d|S|2|%d", doraT, doraT, #doraData), "GUILD", "Dora Lang")
+if not M.Guild.downloads["Dora Lang:" .. doraT] then M.GuildRequest(M.Guild.list["Dora Lang:" .. doraT]) end
+msg(string.format("D|%d|1|2|%s", doraT, doraData:sub(1, dh)), "GUILD", "Dora Lang")
+fire("PLAYER_LOGOUT")
+for _, f in ipairs(allFrames) do f.events = {} end -- im Spiel gibt es nach dem Reload nur die neue Sitzung
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(25)
+M, d = ns.Market, GoldFlipDB
+assert(#d.scanArchive == 1 and d.scanArchive[1].id == mine.id and d.scanArchive[1].n == 301, "eigener Scan überlebt /reload")
+assert(M.Guild.list["Malthael Nachtbann:" .. t] and M.Guild.list["Dora Lang:" .. doraT], "bekannte Gildenscans überleben /reload")
+assert(not M.Guild.list["Aliarani Ithildin:" .. mine.id], "eigener Scan weiterhin nicht in der Liste")
+-- Dora meldet sich wieder (Antwort auf "L"): der unterbrochene Download läuft weiter
+sent = {}
+msg(string.format("A|%d|%d|S|2|%d", doraT, doraT, #doraData), "GUILD", "Dora Lang")
+assert(last("^R|") and last("^R|").text == "R|Dora Lang|" .. doraT, "unterbrochener Download wird fortgesetzt")
+msg(string.format("D|%d|1|2|%s", doraT, doraData:sub(1, dh)), "GUILD", "Dora Lang")
+msg(string.format("D|%d|2|2|%s", doraT, doraData:sub(dh + 1)), "GUILD", "Dora Lang")
+assert(M.GuildImported({ from = "Dora Lang", id = doraT }) and not M.Guild.list["Dora Lang:" .. doraT].want, "übernommen")
+-- und das eigene Archiv antwortet nach dem Reload
+sent = {}
+msg("R|Aliarani|" .. mine.id, "GUILD", "Bob Kurz"); run(60)
+assert(count("^D|" .. mine.id .. "|") == total, "eigener Scan nach /reload weiter abrufbar")
 print("ALLE GILDEN-NAMEN-TESTS OK")
