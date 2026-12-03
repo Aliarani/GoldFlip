@@ -3,6 +3,71 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.35.1", items = {
+        "Gilde: Twinks desselben Accounts bieten dieselben Scans an. GoldFlip erkennt das jetzt und übernimmt einen "
+            .. "Scan nicht mehr doppelt. Bricht ein Download ab, weil der Absender ausloggt oder nicht mehr antwortet, "
+            .. "bleiben die Stücke eine halbe Stunde aufgehoben; meldet sich er oder ein Twink, geht es dort weiter, wo "
+            .. "es aufgehört hat. Funktioniert auch mit Gildenmitgliedern auf 1.34 und 1.35.0.",
+        "Gilde: Ein Gildenmitglied sendet einen Scan nach dem anderen. Wer dahinter wartet, gibt nicht mehr nach "
+            .. "anderthalb Minuten auf (danach lud der Scan bisher im langsamen alten Format), sondern wartet, bis er "
+            .. "dran ist. Das Fenster zeigt dann \"wartet\".",
+        "Gilde: Von verschiedenen Gildenmitgliedern lädt GoldFlip jetzt gleichzeitig (bis zu drei), beim Lückenfüllen "
+            .. "und beim automatischen Holen. Das geht deutlich schneller, weil jedes Mitglied sein eigenes Sendetempo hat.",
+        "Gilde: Mitlesen. Die Daten eines Scans gehen an die ganze Gilde. Holt jemand anderes gerade einen Scan, der "
+            .. "dir eine Lücke füllt oder neuer ist als deine Daten, liest GoldFlip einfach mit und fragt danach nur "
+            .. "nach dem Anfang, den es verpasst hat. Das spart viel Zeit, wenn mehrere in der Gilde GoldFlip nutzen.",
+        "Gilde: Ein Abbruch ohne Antwort stellt einen komprimierten Scan nicht mehr auf das langsame alte Format um, "
+            .. "wenn schon Stücke angekommen waren.",
+    } },
+    { version = "1.35.0", items = {
+        "Preise im Item-Tooltip wie bei Auctionator: Jeder Item-Tooltip (Taschen, Bank, Auktionshaus, Chat-Links) zeigt "
+            .. "das niedrigste Angebot im AH mit dem Alter des Scans, den Median aus deinen Scans, die Menge im AH, den "
+            .. "Abverkauf pro Tag und den Händlerpreis. Mit gedrückter Umschalttaste gelten die Preise für den ganzen Stapel. "
+            .. "Abschaltbar unter Einstellungen, Fenster und Suche.",
+        "Gilde: Scans gehen jetzt etwa viermal so schnell über die Leitung. GoldFlip schreibt sie spaltenweise und lässt "
+            .. "sie vom Spiel komprimieren; ein großer Scan (35.000 Items) braucht etwa 8 statt 30 Minuten. Beim Einloggen "
+            .. "prüft GoldFlip einmal, ob der Gildenkanal die Daten unverändert überträgt, sonst geht es wie bisher. Ältere "
+            .. "Versionen bekommen die Scans weiter im alten Format.",
+        "Gilde: Lücken füllen. GoldFlip holt nach und nach ältere Gildenscans aus Stunden, in denen du noch keine Daten "
+            .. "hast, und aus Uhrzeiten, die für den Rhythmus noch Tage brauchen. Immer nur einer zur selben Zeit, im "
+            .. "Hintergrund. Das Fenster der Gildenscans markiert passende Scans als \"Lücke\" oder \"für Rhythmus\" und "
+            .. "zeigt beim Laden die Restzeit. Abschaltbar unter Einstellungen, Gilde.",
+        "Gilde: Ein empfangener Scan wird in kleinen Häppchen übernommen statt am Stück. Das Spiel ruckelt dabei nicht "
+            .. "mehr. Kommt ein Scan beschädigt an, wird er nicht übernommen und im Chat gemeldet.",
+        "Gilde: Der Tooltip über \"Gilde\" in der Fußzeile ist wieder lesbar (eine Angabe je Zeile) und zeigt, was "
+            .. "gerade lädt und wie viele Lücken die Gilde noch füllen kann.",
+        "Rhythmus: Uhrzeiten mit 2 Tagen bekommen in der Scan-Abdeckung einen hellgrünen Streifen (Tendenz). Grün "
+            .. "bleibt für geprüfte Uhrzeiten (3 Tage). So passt die Anzeige zum grünen OK bei \"Erste Tendenzen möglich\".",
+        "Beim Wechsel des Reiters wird die Suche oben geleert, weil sich der Zusammenhang ändert.",
+        "Snipes: Fragliche Snipes sind jetzt orange als \"unsicher\" markiert. Unsicher heißt: Der übliche Preis "
+            .. "stammt von einem einzelnen Angebot, das über viele Scans liegen blieb (zu diesem Preis kauft offenbar "
+            .. "niemand), andere Varianten desselben Items (z. B. \"der Eule\" statt \"des Affen\") sind viel billiger, "
+            .. "oder das Item verkauft sich laut deinen Scans kaum. Die Gründe stehen im Tooltip.",
+        "Unsichere Snipes stehen am Ende der Liste und melden keinen \"Großer Deal!\" mehr. Der Knopf \"Nur sichere\" "
+            .. "rechts neben der Seltenheit blendet sie ganz aus.",
+        "Fehler behoben: \"Mindest-Abverkauf pro Tag\" ließ Items ohne Abverkauf-Daten durch. Bei einem hohen Wert "
+            .. "blieben dadurch fast nur Ladenhüter übrig. Jetzt blendet der Regler sie ebenfalls aus. Ausrüstung "
+            .. "verkauft sich selten mehr als 1-2 Stück am Tag.",
+        "Log: Beim Kürzen auf 300 Einträge gehen unsichere Snipes zuerst, damit ihre Wunschpreise nicht alles "
+            .. "andere verdrängen.",
+        "Filter ohne Treffer zeigen \"Kein Treffer mit den gewählten Filtern\" statt einer leeren Suche.",
+        "Schnittstelle: GetDeal und der Export nennen bei Snipes unsure und die Gründe (doubts).",
+        "Üblicher Preis (Median): Scans kurz hintereinander zählen nur anteilig. Ein Wert zählt voll, wenn bis zum "
+            .. "nächsten Scan des Items 3 Stunden vergehen, nach 1 Stunde ein Drittel. Fünf Hand-Scans in zehn Minuten "
+            .. "bestimmen so nicht mehr den halben Median, und der Dauerscan schreibt jede Runde mit (bisher nur alle 30 "
+            .. "Minuten). Der neueste Wert zählt immer voll, der Trend bleibt aktuell.",
+        "Ist der Verlauf voll, werden Scans kurz hintereinander zusammengelegt, statt alte Werte zu verdrängen. Der "
+            .. "Verlauf reicht so etwa 3 Stunden je gemerktem Scan zurück.",
+        "Scans aus der Gilde zählen jetzt auch dann im Preisverlauf, wenn sie kurz vor deinem eigenen Scan liegen "
+            .. "(bisher nur, wenn sie neuer waren).",
+        "Ausrüstung: Dasselbe Angebot, das in mehreren Scans hintereinander das billigste ist, zählt beim üblichen "
+            .. "Preis nur einmal. Ein liegengebliebener Wunschpreis wird so nicht mehr zum üblichen Preis.",
+        "\"Benötigte frühere Scans\" zählt die Scans gewichtet. Bis ein Item als verlässlich gilt, braucht es also "
+            .. "Scans über mehrere Stunden.",
+        "Handwerk rechnet mit dem niedrigeren von üblichem und aktuellem Preis des Produkts. Ein einzelnes teures "
+            .. "Angebot macht ein Rezept nicht mehr lohnend. Der Tooltip nennt beide Preise.",
+        "Verkaufen, Merkliste und die Schnittstelle (GetPrice, Export) nutzen denselben üblichen Preis.",
+    } },
     { version = "1.34.1", items = {
         "Fehler behoben: Der Minimap-Knopf zeigte kein Symbol. Er ist jetzt wie die Knöpfe anderer Addons "
             .. "(LibDBIcon) aufgebaut und zeigt wieder die Goldmünze.",

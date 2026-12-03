@@ -4,7 +4,7 @@ function UnitClass() return "Magier", "MAGE", 8 end
 function UnitLevel() return 60 end
 function GetInventoryItemLink() return nil end
 local ns = {}
-for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0 -- jeder Scan zählt voll (wie bis 1.34)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 local F = GoldFlipFrame
@@ -75,8 +75,12 @@ rawset(box, "text", "arkan"); box.scripts.OnTextChanged(box)
 R = shownRows(); assert(#R == 1 and R[1].itemID == 300, "Suche filtert")
 assert(F.summary.text:find("gefiltert"))
 assert(not box.placeholder.shown or box.placeholder.shown == false)
--- Suche wirkt tabübergreifend
-T[2].scripts.OnClick(T[2]); R = shownRows(); assert(#R == 0 and F.empty.text:find("Kein Treffer"), "Suche im Vendor-Tab")
+-- anderer Reiter, anderer Zusammenhang: die Suche wird geleert (ab 1.35, bis 1.34 galt sie in allen Reitern)
+T[2].scripts.OnClick(T[2]); R = shownRows()
+assert(#R == 2 and (rawget(box, "text") or "") == "", "Suche beim Reiterwechsel geleert")
+-- derselbe Reiter noch einmal: die Suche bleibt
+rawset(box, "text", "arkan"); box.scripts.OnTextChanged(box)
+T[2].scripts.OnClick(T[2]); assert(rawget(box, "text") == "arkan", "gleicher Reiter: Suche bleibt")
 rawset(box, "text", ""); box.scripts.OnTextChanged(box)
 R = shownRows(); assert(#R == 2, "Suche zurückgesetzt")
 -- Sortierung ist pro Tab getrennt

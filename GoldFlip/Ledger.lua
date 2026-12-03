@@ -1602,9 +1602,13 @@ function L.RhythmProgress(db, t)
     for i = 1, math.min(3, #sug) do p.suggest[i] = sug[i] end
     table.sort(p.suggest)
     p.needHours = math.max(0, 2 - #p.hoursOk)
-    p.hourOk, p.hourOnce = {}, {}
+    p.hourOk, p.hourOnce, p.hourTend = {}, {}, {}
     for _, h in ipairs(p.hoursOk) do p.hourOk[h] = true end
-    for _, h in ipairs(p.hoursOnce) do p.hourOnce[h] = true end
+    for _, h in ipairs(p.hoursOnce) do
+        p.hourOnce[h] = true
+        -- schon genug Tage für eine Tendenz (noch nicht geprüft)
+        if (hourD[h] or 0) >= TH then p.hourTend[h] = true end
+    end
     p.dayOk, p.dayOnce = {}, {}
     for _, w in ipairs(p.daysOk) do p.dayOk[w] = true end
     for _, w in ipairs(p.daysOnce) do p.dayOnce[w] = true end

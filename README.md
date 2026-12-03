@@ -10,7 +10,7 @@ Ausrüstung, die deinen Charakter wirklich besser macht.
 
 | Tab | Was du siehst |
 |---|---|
-| **Snipes** | Angebote deutlich unter dem Median deiner früheren Scans. Gegengeprüft mit Auctionator (falls installiert), mit dem Rest des Angebots aus dem Komplett-Scan und mit dem Markttrend, damit ein gefallener Markt nicht als Schnäppchen erscheint. |
+| **Snipes** | Angebote deutlich unter dem Median deiner früheren Scans. Gegengeprüft mit Auctionator (falls installiert), mit dem Rest des Angebots aus dem Komplett-Scan und mit dem Markttrend, damit ein gefallener Markt nicht als Schnäppchen erscheint. Fragliche Snipes (Wunschpreis eines Angebots, das liegen blieb; Variante viel teurer als die anderen; kaum Verkäufe) sind als „unsicher“ markiert, stehen hinten und lassen sich ausblenden. |
 | **Vendor** | Items, die im AH billiger sind als beim Händler. Kaufen, verkaufen, fertig. |
 | **Handwerk** | Lohnt sich das Herstellen mit Materialien aus dem AH? Auch für Rezepte, die du noch nicht gelernt hast. |
 | **Upgrades** | Günstige Ausrüstung, bewertet mit Stat-Gewichten für jede Klasse und Spec (abgeglichen mit Wowhead und den BiS-Listen von wowtbc.gg). Berücksichtigt Treffer- und Expertise-Caps mit deinen echten Werten, Waffentempo, Waffenfertigkeit, Procs, Zufallswerte („… des Tigers“) und Verzauberungen, die beim Tausch verloren gehen. Die stärksten Schnäppchen je Platz werden als Top-Deal hervorgehoben. |
@@ -83,6 +83,8 @@ api.GetPrice(item)
 
 api.GetDeal(item)
 -- { snipe = {...}, vendor = {...}, upgrade = {...} }, je mit price, target, profit, quantity (nur was zutrifft)
+--   Snipes zusätzlich unsure und doubts: "family" (Variante viel teurer als die anderen), "stale" (üblicher
+--   Preis = Angebot, das liegen blieb), "nosales" (kaum Verkäufe)
 
 api.GetSellSuggestion(item, unitCost)   -- unitCost (Einkaufspreis) ist optional
 -- { price, reason ("undercut" | "marketLow" | "median" | "floor"), note, deposit, ahCut,

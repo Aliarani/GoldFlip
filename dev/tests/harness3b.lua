@@ -150,7 +150,7 @@ do
   main = function(...) for _, c in ipairs(chunks) do c(...) end end
 end
 local function chunk() main("GoldFlip", ns) end
-chunk(); fire("ADDON_LOADED", "GoldFlip")
+chunk(); ns.Market.Prices.GAP = 0; fire("ADDON_LOADED", "GoldFlip")
 local d = GoldFlipDB
 assert(GoldFlipSettingsFrame, "Einstellungs-Panel fehlt")
 
@@ -280,6 +280,6 @@ for _, c in ipairs({"", "", "config", "scan", "upgrades", "quatsch"}) do SlashCm
 
 -- Alte DB laden
 GoldFlipDB = { settings = { minProfit = 1 }, history = {} }
-chunk(); fire("ADDON_LOADED", "GoldFlip")
+chunk(); ns.Market.Prices.GAP = 0; fire("ADDON_LOADED", "GoldFlip")
 assert(GoldFlipDB.settings.alertProfit == 50000 and type(GoldFlipDB.ignore) == "table")
 print("ALLE TESTS OK")

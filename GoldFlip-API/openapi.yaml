@@ -645,7 +645,7 @@ components:
       properties:
         realmKey: { type: string, examples: ["Ironforge - Alliance"] }
         generatedAt: { $ref: "#/components/schemas/UnixTime" }
-        addonVersion: { type: string, examples: ["1.34.1"] }
+        addonVersion: { type: string, examples: ["1.35.1"] }
         current: { type: boolean }
 
     SectionMeta:
@@ -694,7 +694,7 @@ components:
         suffix: { type: integer, description: Zufallswerte-Nummer (0 = keine) }
         name: { type: string }
         category: { $ref: "#/components/schemas/Category" }
-        samples: { type: integer, description: Anzahl gespeicherter Messungen }
+        samples: { type: integer, description: "Zählende Scans (ab 1.35 nach Zeitabstand gewichtet: voll ab 3 Stunden bis zum nächsten Scan, abgerundet)" }
         median: { $ref: "#/components/schemas/Copper" }
         min: { $ref: "#/components/schemas/Copper" }
         max: { $ref: "#/components/schemas/Copper" }
@@ -748,12 +748,12 @@ components:
         profit: { $ref: "#/components/schemas/Copper" }
         overBudget: { type: boolean }
         # Snipes
-        median: { type: number, description: "Snipes: Median früherer Scans" }
+        median: { type: number, description: "Snipes: üblicher Preis früherer Scans (ab 1.35 gewichteter Median, Scans kurz hintereinander zählen anteilig)" }
         season: { type: number, description: "Snipes: Rhythmus-Faktor" }
         auctionator: { type: number, description: "Snipes: Auctionator-Preis (Gegenprobe)" }
         apCap: { type: boolean, description: "Snipes: Median wegen Auctionator begrenzt" }
         capped: { type: boolean, description: "Snipes: begrenzt auf übriges Angebot" }
-        trend: { type: integer, description: "Snipes: Median der letzten 3 Scans (Kupfer), wenn der Markt gefallen ist und damit gerechnet wird" }
+        trend: { type: integer, description: "Snipes: Median der letzten 3 vollen Werte (etwa 9 Stunden, Kupfer), wenn der Markt gefallen ist und damit gerechnet wird" }
         ref: { type: number, description: "Snipes: übriges Angebot jetzt" }
         instant: { type: boolean, description: "Snipes: ohne Preisverlauf" }
         deposit: { type: number }
@@ -761,6 +761,19 @@ components:
         rate: { type: number, description: Abverkauf pro Tag }
         days: { type: number, description: Tage bis zum Abverkauf des Angebots }
         slow: { type: boolean }
+        doubts:
+          type: array
+          description: |
+            Snipes (ab 1.35): Gründe, warum der übliche Preis fraglich ist; dann ist `unsure` gesetzt.
+            family = Variante mit Zufallswert viel teurer als die anderen Varianten (famMed, famN),
+            stale = übliches Angebot blieb in vielen Scans unverändert liegen (staleScans, staleOf, stalePrice),
+            nosales = kaum Verkäufe gesehen.
+          items: { type: string, enum: [family, stale, nosales] }
+        famMed: { type: number, description: "Snipes: Median der anderen Varianten (Kupfer)" }
+        famN: { type: integer, description: "Snipes: Anzahl der verglichenen Varianten" }
+        staleScans: { type: integer, description: "Snipes: so oft war das liegengebliebene Angebot das günstigste (gewichtete Scans, gerundet)" }
+        staleOf: { type: integer, description: "Snipes: von so vielen gespeicherten Scans (gewichtet, gerundet)" }
+        stalePrice: { type: integer, description: "Snipes: Preis des liegengebliebenen Angebots (Kupfer)" }
         # Upgrades
         score: { type: number, description: "Upgrades: Wertung des Items" }
         equipped: { type: number, description: "Upgrades: Wertung des ersetzten Teils" }
@@ -770,7 +783,7 @@ components:
         ratio: { type: number, description: "Upgrades: Preis / Händlerpreis" }
         top: { type: boolean, description: "Upgrades: Top-Deal" }
         approx: { type: boolean, description: "Upgrades: Zufallswerte nur geschätzt" }
-        unsure: { type: boolean, description: "Upgrades: getragenes Item hat einen Effekt, der nicht in der Wertung steckt" }
+        unsure: { type: boolean, description: "Upgrades: getragenes Item hat einen Effekt, der nicht in der Wertung steckt. Snipes (ab 1.35): üblicher Preis fraglich, siehe doubts" }
         effectLost: { type: string, description: "Upgrades: Effekt-Zeile des getragenen Items (Proc/Benutzen); Schadens-Procs geschätzt eingerechnet, sonst nicht bewertet" }
         effectLostValued: { type: boolean, description: "Upgrades: effectLost ist ein geschätzt eingerechneter Schadens-Proc" }
         effectNew: { type: string, description: "Upgrades: Effekt-Zeile dieses Items (Proc/Benutzen), nicht bewertet" }
@@ -781,6 +794,9 @@ components:
           items: { $ref: "#/components/schemas/StatPart" }
         # Handwerk
         cost: { type: number, description: "Handwerk: Materialkosten" }
+        productPrice: { type: number, description: "Handwerk: damit gerechneter Produktpreis (ab 1.35 der niedrigere von productUsual und productNow)" }
+        productNow: { type: number, description: "Handwerk: Produkt gerade im AH (Kupfer)" }
+        productUsual: { type: number, description: "Handwerk: üblicher Preis des Produkts (Kupfer)" }
         value: { type: number }
         margin: { type: number }
         prof: { type: string, description: "Handwerk: Beruf" }

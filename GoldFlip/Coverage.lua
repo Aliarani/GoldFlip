@@ -62,6 +62,9 @@ function Market.CreateCoverage(f)
                 local pr = Market.rhythmProgress
                 if pr and pr.hourOk[self.h] then
                     GameTooltip:AddLine(string.format("%02d Uhr zählt schon für den Rhythmus.", self.h), 0.4, 0.85, 0.4, true)
+                elseif pr and pr.hourTend and pr.hourTend[self.h] then
+                    GameTooltip:AddLine(string.format("%02d Uhr zeigt schon eine Tendenz (%d von %d Tagen); geprüft ab %d Tagen.",
+                        self.h, pr.hourDays[self.h] or 0, pr.hourMin, pr.hourMin), 0.65, 0.9, 0.45, true)
                 elseif pr and pr.hourOnce[self.h] then
                     GameTooltip:AddLine(string.format("%02d Uhr erst an einem Tag gescannt: an einem anderen Tag "
                         .. "nochmal scannen, dann zählt die Uhrzeit.", self.h), 1, 0.82, 0.2, true)
@@ -72,7 +75,7 @@ function Market.CreateCoverage(f)
             o.cells[#o.cells + 1] = cell
         end
     end
-    -- Streifen unter jeder Spalte: grün = Uhrzeit zählt, gelb = erst ein Tag (nochmal scannen lohnt)
+    -- Streifen unter jeder Spalte: grün = Uhrzeit geprüft, hellgrün = Tendenz, gelb = noch zu wenige Tage
     local markY = -26 - 7 * cellH - 1
     o.marks = {}
     for h = 0, 23 do
@@ -189,7 +192,8 @@ function Market.RhythmHints(pr)
     else
         status = "Noch zu wenig Daten für einen Rhythmus. Zeig mit der Maus auf das Kästchen."
     end
-    local legend = string.format("Streifen: grün = Uhrzeit geprüft (%d Tage), gelb = noch zu wenige Tage. Punkt: Gilde.", pr.hourMin)
+    local legend = string.format("Streifen: grün = geprüft (%d Tage), hellgrün = Tendenz (%d), gelb = zu wenige Tage. Punkt: Gilde.",
+        pr.hourMin, pr.tendDays)
 
     local GREEN, YELLOW, GREY, WHITE = { 0.4, 0.85, 0.4 }, { 1, 0.82, 0.2 }, { 0.7, 0.7, 0.7 }, { 1, 1, 1 }
     local tip = {}
@@ -271,6 +275,8 @@ function Market.RefreshCoverage(o)
         local m = o.marks[h]
         if pr.hourOk[h] then
             m:SetColorTexture(0.4, 0.85, 0.4, 0.9); m:Show()
+        elseif pr.hourTend[h] then
+            m:SetColorTexture(0.65, 0.9, 0.45, 0.55); m:Show()
         elseif pr.hourOnce[h] then
             m:SetColorTexture(1, 0.82, 0.2, 0.8); m:Show()
         else

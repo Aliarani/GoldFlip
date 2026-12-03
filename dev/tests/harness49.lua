@@ -47,6 +47,10 @@ scan(31, 19); scan(32, 12)
 p = L.RhythmProgress(db, at(32, 12) + 600)
 print("zählt:", table.concat(p.hoursOk, ","), "bereit:", p.itemsReady)
 assert(p.hourOk[13] and p.hourOk[19] and p.needHours == 0 and p.itemsReady == 1, "13 und 19 Uhr zählen")
+for h = 0, 23 do
+  if p.hourTend[h] then assert(p.hourOnce[h] and not p.hourOk[h] and p.hourDays[h] == 2, "Tendenz: 2 Tage " .. h) end
+  if p.hourOnce[h] and (p.hourDays[h] or 0) == 2 then assert(p.hourTend[h], "2 Tage = hellgrün " .. h) end
+end
 enough, status = ns.Market.RhythmHints(p)
 assert(enough and status:find("Genug Daten"), "grünes OK")
 

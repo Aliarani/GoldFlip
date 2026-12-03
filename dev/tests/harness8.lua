@@ -25,7 +25,7 @@ AuctionHouseFrame = CreateFrame("Frame", nil); AuctionHouseFrame.shown = true
 AuctionHouseFrame.SearchBar = { SearchBox = { SetText = function(_, t) searched = t end }, StartSearch = function() end }
 
 local ns = {}
-local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0; fire("ADDON_LOADED", "GoldFlip") end
 load(); fire("PLAYER_LOGIN")
 local d = GoldFlipDB
 local F = GoldFlipFrame
@@ -39,7 +39,8 @@ local function scanWith(list)
   F.scanBtn.scripts.OnClick(F.scanBtn); run(10)
 end
 d.settings.alertProfit = 10000
-for i = 1, 3 do scanWith({ { 700, 11, 40000 }, { 700, 22, 40000 } }) end
+-- Preise bewegen sich (derselbe Preis einer Ausrüstung in Folge zählt nur einmal)
+for i = 1, 3 do scanWith({ { 700, 11, 40000 + i * 100 }, { 700, 22, 40000 + i * 100 } }) end
 scanWith({ { 700, 11, 39990 }, { 700, 22, 7493 } })
 F.tabs[1].scripts.OnClick(F.tabs[1])
 local R = rows()

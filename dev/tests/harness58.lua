@@ -12,7 +12,7 @@ C_Item.GetItemInfo = function(id)
   return oldInfo(id)
 end
 local ns = {}
-local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; fire("ADDON_LOADED", "GoldFlip") end
+local function load() for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0; fire("ADDON_LOADED", "GoldFlip") end
 -- neue Sitzung; die Fenster der vorigen bekommen keine Ereignisse mehr (im Spiel gibt es nur eine)
 local function session()
   for _, f in ipairs(allFrames) do f.events = {} end

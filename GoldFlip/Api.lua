@@ -53,6 +53,10 @@ local function DealList(list, kind)
         e.parts, e.alts, e.profile, e.capNotes, e.lostEnchant = nil, nil, nil, nil, nil
         e.kind = kind
         e.name = DisplayName(d)
+        if type(d.doubts) == "table" then
+            e.doubts = {}
+            for i, code in ipairs(d.doubts) do e.doubts[i] = code end
+        end
         if d.key then
             local _, ilvl, suffix = KeyParts(d.key)
             e.itemLevelKey, e.suffix = ilvl, suffix
@@ -90,12 +94,15 @@ local function Market_()
                     end
                 end
             end
+            -- üblicher Preis wie überall (nach Zeit gewichtet; samples = zählende Scans, abgerundet)
+            local med, samples = Market.Prices.Stats(h, id, suffix)
             -- nur Items, die in den letzten Tagen gescannt wurden (hält die Datei klein)
             if daily or not (type(dh) == "table" and next(dh)) then items[#items + 1] = {
                 key = key, itemID = id, itemLevel = ilvl, suffix = suffix,
                 name = db.keyNames and db.keyNames[key] or nil,
                 category = id and Market.Category(id) or nil,
-                samples = #h, median = Median(h), min = lo, max = hi, last = h[#h],
+                samples = math.floor(samples + 1e-9), median = med,
+                min = lo, max = hi, last = h[#h],
                 daily = daily,
             } end
         end
@@ -298,11 +305,11 @@ function A.ApiPrice(item)
     local id, key = A.ApiItem(item)
     if not key then return nil end
     local m = Market.Index().byKey[key]
-    local h = db.history[key]
+    local usual, samples = Market.Prices.Usual(key)
     local _, rate = SellTime(key, m and m.qty or 0)
     return { itemID = id or tonumber(string.match(key, "^(%d+)")), key = key, price = m and m.price or nil,
              quantity = m and m.qty or nil, live = m and m.live or false,
-             median = (h and #h > 0) and Median(h) or nil, samples = h and #h or 0, salesPerDay = rate }
+             median = usual, samples = math.floor((samples or 0) + 1e-9), salesPerDay = rate }
 end
 function A.ApiDeal(item)
     if not db then return nil end
@@ -315,6 +322,10 @@ function A.ApiDeal(item)
                 out = out or {}
                 out[kind] = { price = d.price, target = d.target, profit = d.profit, quantity = d.qty, key = d.key,
                               gainPct = d.pct, top = d.top or nil, unsure = d.unsure or nil }
+                if d.doubts then
+                    out[kind].doubts = {}
+                    for i, code in ipairs(d.doubts) do out[kind].doubts[i] = code end
+                end
                 break
             end
         end

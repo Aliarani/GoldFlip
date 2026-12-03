@@ -1,4 +1,4 @@
--- Dauerscan füllt Abdeckung und Rhythmus bei jedem Scan; Verlauf gedrosselt; /gf daten
+-- Dauerscan füllt Abdeckung und Rhythmus bei jedem Scan; Verlauf nach Abstand gewichtet; /gf daten
 local SP = arg[2]
 dofile(SP .. "/stubs.lua")
 function UnitClass() return "Magier", "MAGE", 8 end
@@ -24,13 +24,17 @@ F.loopBtn.scripts.OnClick(F.loopBtn); run(5)
 local _, c1 = ns.L.Coverage(d)
 assert(c1 >= 1)
 local hist0 = #d.history["101:0:0:0"]
+local s0 = select(2, ns.Market.Prices.Usual("101:0:0:0"))
 -- Dauerscan über 3 Stunden, Uhr läuft mit
 for i = 1, 9 do CLOCK = CLOCK + 20 * 60; run(36) end
 local _, covered = ns.L.Coverage(d)
 print("Abdeckung nach 3 Std. Dauerscan:", covered, "Stunden; Verlauf:", #d.history["101:0:0:0"], "Werte; Rhythmus-Messungen:", d.season["101:0:0:0"].all.n)
 assert(covered >= 4, "jede Stunde zählt")
 assert(d.season["101:0:0:0"].all.n >= 9, "Rhythmus bei jedem Scan (20-Min.-Abstand)")
-assert(#d.history["101:0:0:0"] - hist0 <= 7, "Median-Verlauf höchstens alle 30 Min.")
+local s1 = select(2, ns.Market.Prices.Usual("101:0:0:0"))
+print("Verlauf zählt nach 3 Std. Dauerscan:", s0, "->", s1)
+assert(s1 - s0 > 0.8 and s1 - s0 < 1.2, "3 Stunden Dauerscan zählen etwa wie ein voller Wert")
+assert(#d.history["101:0:0:0"] <= d.settings.maxHistory, "Verlauf bleibt begrenzt")
 -- Titel der Abdeckung
 d.finance.view = "RHYTHM"; d.finance.coverage = true
 TabsByID(F).FINANCE.scripts.OnClick(TabsByID(F).FINANCE)

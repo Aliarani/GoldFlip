@@ -40,6 +40,8 @@ local DEFAULTS = {
     guildShare      = true,  -- Gilde: eigene Scans anbieten und Scans der Gilde annehmen
     guildAuto       = true,  -- Gilde: neue Scans automatisch holen, wenn sie neuer sind als die eigenen
     guildNotify     = true,  -- Gilde: Hinweis im Chat bei geteilten und übernommenen Scans
+    guildFill       = true,  -- Gilde: ältere Scans aus Stunden holen, in denen eigene Daten fehlen
+    tipPrices       = true,  -- Preise im Item-Tooltip (AH niedrigstes, Median, Abverkauf, Händler; Tooltip.lua)
 }
 
 local SCAN_TIMEOUT = 90 -- Sekunden, danach wird mit Teilergebnissen ausgewertet
@@ -1123,18 +1125,6 @@ local function InitDB()
     if type(u.level) ~= "number" then u.level = PlayerLevel() end
 end
 
-local function AddSample(key, price)
-    local h = db.history[key]
-    if not h then
-        h = {}
-        db.history[key] = h
-    end
-    h[#h + 1] = price
-    while #h > db.settings.maxHistory do
-        table.remove(h, 1)
-    end
-end
-
 ---------------------------------------------------------------------------
 -- Auswertung
 ---------------------------------------------------------------------------
@@ -1148,6 +1138,7 @@ local function Alert(deal)
     if not Market.CatAllowed(deal.kind, deal.itemID) then return end
     local s = db.settings
     if s.alertProfit <= 0 or not deal.profit or deal.profit < s.alertProfit then return end
+    if deal.kind == "SNIPE" and deal.unsure then return end -- unsichere Snipes melden sich nicht
     local id = deal.kind .. deal.key
     if scan.alerted[id] then return end -- pro Scan nur einmal melden
     local name = DisplayName(deal)
@@ -1176,6 +1167,7 @@ local function LogDeal(deal)
     e.last = now
     if not e.profit or deal.profit > e.profit then
         e.profit, e.price, e.target, e.qty, e.time = deal.profit, deal.price, deal.target, deal.qty, now
+        e.unsure = deal.unsure or nil
     end
     local name, complete = DisplayName(deal)
     if name and (complete or not e.name) then e.name = name end
@@ -1183,9 +1175,13 @@ end
 
 local function PruneLog()
     local list = {}
-    for id, e in pairs(db.log) do list[#list + 1] = { id = id, profit = e.profit or 0, time = e.time or 0 } end
+    for id, e in pairs(db.log) do
+        list[#list + 1] = { id = id, profit = e.profit or 0, time = e.time or 0, unsure = e.unsure or false }
+    end
     if #list <= LOG_MAX then return end
+    -- unsichere Snipes gehen zuerst (sonst verdrängen ihre Wunschpreise alle anderen Einträge)
     table.sort(list, function(a, b)
+        if a.unsure ~= b.unsure then return a.unsure end
         if a.profit ~= b.profit then return a.profit < b.profit end
         return a.time < b.time
     end)
@@ -1208,7 +1204,11 @@ local function SortDeals()
         if a.profit ~= b.profit then return a.profit > b.profit end
         return (a.key or "") < (b.key or "")
     end
-    table.sort(deals.SNIPE, byProfit)
+    -- sichere Snipes zuerst, darin nach Gewinn
+    table.sort(deals.SNIPE, function(a, b)
+        if (a.unsure or false) ~= (b.unsure or false) then return not a.unsure end
+        return byProfit(a, b)
+    end)
     table.sort(deals.VENDOR, byProfit)
     table.sort(deals.UPGRADE, function(a, b)
         if a.rank ~= b.rank then return a.rank > b.rank end
@@ -1494,6 +1494,7 @@ local function Evaluate(mode)
 
     wipe(deals.SNIPE)
     wipe(deals.VENDOR)
+    if Market.Snipes then Market.Snipes.Begin(lastScan.MARKET) end
     local _, budgetFree = BudgetState()
     -- Übriges Angebot aus dem Komplett-Scan: allein 30 Minuten gültig, als Deckel für den
     -- Median 6 Stunden (Auktionen laufen 12 bis 48 Stunden, so tief bleibt der Markt meist)
@@ -1541,9 +1542,11 @@ local function Evaluate(mode)
                 local listings = 1
                 if days then listings = math.max(1, math.min(5, math.ceil(days / 2))) end
                 local profit = expected * (1 - s.ahCut) - e.price - dep * listings
-                local tooSlow = s.minSales > 0 and rate and rate < s.minSales
+                -- Mindest-Abverkauf: ohne Abverkauf-Daten ist er nicht erreicht (bis 1.34 rutschten genau
+                -- diese Items durch, bei hohem Regler waren das fast nur Ladenhüter mit Zufallswert)
+                local tooSlow = s.minSales > 0 and (not rate or rate < s.minSales)
                 if profit >= s.minProfit and not tooSlow then
-                    AddDeal({
+                    local deal = {
                         kind = "SNIPE", itemID = e.itemID, key = e.key, ilvl = e.ilvl,
                         price = e.price, target = expected, profit = profit, qty = e.qty,
                         median = hasHist and e.med or nil, season = (factor ~= 1 and not capped) and factor or nil, trend = trend and e.recent or nil,
@@ -1551,7 +1554,9 @@ local function Evaluate(mode)
                         deposit = dep, listings = listings, days = days, rate = rate,
                         slow = days and days > 7 or false,
                         overBudget = budgetFree and e.price > budgetFree or false,
-                    })
+                    }
+                    if Market.Snipes then Market.Snipes.Judge(deal, e) end
+                    AddDeal(deal)
                 end
                 end
             end
@@ -1604,8 +1609,8 @@ end
 Market.QueueEvaluate = QueueEvaluate
 
 -- preview: Zwischenstand während des Scans, wird nicht aufgezeichnet.
--- Im Dauerscan fließt höchstens alle 30 Minuten ein Scan in Verlauf und Muster ein,
--- sonst würden ein paar Minuten Daten den Median bestimmen.
+-- Der Preisverlauf bekommt jeden fertigen Scan; Werte kurz vor dem nächsten Scan zählen nur anteilig (voll ab
+-- 3 Stunden Abstand, Market.Prices in Prices.lua). Sonst bestimmen ein paar Minuten Scans den Median.
 -- Ein fertiger Scan wird in Häppchen gespeichert (Market.StoreBegin/StoreStep/StoreDone, siehe
 -- Market.RunStore), sonst ruckelt das Spiel bei 30.000 Items spürbar. Alle Häppchen nutzen
 -- dieselbe Scan-Zeit; die Liste der Ergebnisse wird erst am Ende ausgetauscht.
@@ -1618,9 +1623,9 @@ do
             results = results, mode = mode, complete = complete, preview = preview, i = 1,
             list = {}, seen = {}, now = now, record = record, auto = scan.auto,
             -- Rhythmus, Tagespreise, Verkaufsrate und Abdeckung haben eigene Mindestabstände (20 Min.)
-            -- und zählen bei jedem fertigen Scan, auch im Dauerscan. Nur der Median-Verlauf nimmt im
-            -- Dauerscan höchstens alle 30 Minuten einen Wert auf, sonst bestimmen ihn ein paar Minuten.
-            recordHist = record and (not scan.auto or now - (db.lastRecordAt or 0) >= 1800),
+            -- und zählen bei jedem fertigen Scan, auch im Dauerscan. Der Median-Verlauf gewichtet nach dem
+            -- Abstand der Scans (Market.Prices.Record).
+            recordHist = record,
         }
     end
 
@@ -1645,16 +1650,12 @@ do
                     suffix = itemKey.itemSuffix,
                 }
                 if mode == "MARKET" then
-                    local h = db.history[key]
-                    e.samples = h and #h or 0
-                    e.med = h and Median(h) or nil
-                    -- Median der letzten drei Scans: fällt der Markt, hinkt der Gesamt-Median tagelang hinterher
-                    if h and #h > 3 then
-                        local a, b, c = h[#h - 2], h[#h - 1], h[#h]
-                        e.recent = a + b + c - math.max(a, b, c) - math.min(a, b, c)
-                    end
+                    -- üblicher Preis vor diesem Scan; e.recent = Median der letzten drei vollen Werte: fällt der Markt,
+                    -- hinkt der Gesamt-Median tagelang hinterher
+                    e.med, e.samples, e.recent = Market.Prices.Stats(db.history[key], itemKey.itemID,
+                        itemKey.itemSuffix)
                     -- Preisverlauf nur aus vollen Markt-Scans, damit er vergleichbar bleibt
-                    if recordHist then AddSample(key, price) end
+                    if recordHist then Market.Prices.Record(key, price, now) end
                     if record then ns.L.RecordDaily(db, key, price, now) end
                     local sc = Market.seasonCache[key]
                     if sc == nil then
@@ -1859,15 +1860,19 @@ end
 
 -- Laufende Auswertung sofort zu Ende bringen: vor einem neuen Scan, beim Ausloggen, vor dem Export
 -- und bevor Gildendaten dazukommen. So wird nie etwas nur halb gespeichert.
-function Market.FlushStore()
+-- Übernahmen aus der Gilde (laufen ebenfalls in Häppchen, Guild.lua) kommen mit, außer ownOnly: Ein neuer
+-- eigener Scan verträgt sich mit einer laufenden Übernahme (beide ordnen nach Zeit ein), ohne Ruckler.
+function Market.FlushStore(ownOnly)
     local job = scan.job
-    if not job then return end
-    local ok, err = pcall(function()
-        if not job.phase then Market.StoreStep(job) end
-        scan.job = nil
-        Market.FinishScanTail(job)
-    end)
-    if not ok then Market.ScanFailed(err) end
+    if job then
+        local ok, err = pcall(function()
+            if not job.phase then Market.StoreStep(job) end
+            scan.job = nil
+            Market.FinishScanTail(job)
+        end)
+        if not ok then Market.ScanFailed(err) end
+    end
+    if not ownOnly and Market.GuildFlush then Market.GuildFlush() end
 end
 
 local function FinishScanBody(partial)
@@ -1934,7 +1939,7 @@ end
 -- auto: vom Dauerscan gestartet; passive: Komplett-Scan eines anderen Addons mitlesen
 local function StartScan(mode, auto, passive)
     mode = mode or "MARKET"
-    Market.FlushStore() -- den vorigen Scan erst fertig speichern
+    Market.FlushStore(true) -- den vorigen Scan erst fertig speichern
     if not ahOpen then
         SetStatus("|cffff6060Öffne zuerst das Auktionshaus.|r")
         Print("Öffne zuerst das Auktionshaus.")
@@ -2323,12 +2328,14 @@ local function CreateSettings(parent)
         get = function() return s.minSamples end,
         set = function(v) s.minSamples = v; if s.maxHistory < v then s.maxHistory = v end end,
         fmt = function(v) return v == 1 and "1 Scan" or (v .. " Scans") end,
-        desc = "Erst dann gilt ein üblicher Preis als verlässlich. Komplett-Scans erkennen Snipes auch früher." },
+        desc = "Erst dann gilt ein üblicher Preis als verlässlich. Scans kurz hintereinander zählen anteilig, voll "
+            .. "erst ab 3 Stunden Abstand. Komplett-Scans erkennen Snipes auch früher." },
         "minSamples", "MARKET")
     Slider({ label = "Mindest-Abverkauf pro Tag", steps = { 0, 0.5, 1, 2, 3, 5, 10, 20 },
         get = function() return s.minSales end, set = function(v) s.minSales = v end,
         fmt = function(v) return v <= 0 and "aus" or (string.gsub(string.format("%g Stk.", v), "^(%d+)%.", "%1,")) end,
-        desc = "Blendet Ladenhüter aus, die sich laut deinen Scans kaum verkaufen." }, "minSales", "MARKET")
+        desc = "Blendet Ladenhüter aus, die sich laut deinen Scans kaum verkaufen. Items ohne Abverkauf-Daten "
+            .. "blendet er ebenfalls aus. Ausrüstung verkauft sich selten mehr als 1-2 Stück am Tag." }, "minSales", "MARKET")
     f.seasonToggle = Toggle("Tageszeit-Muster beachten", "Regelmäßige Angebotswellen (z. B. abends billiger) gelten "
         .. "nicht als Schnäppchen.", "useSeason", function() QueueEvaluate("MARKET") end)
     EndCard()
@@ -2432,8 +2439,8 @@ local function CreateSettings(parent)
         get = function() return s.maxHistory end,
         set = function(v) s.maxHistory = math.max(v, s.minSamples) end,
         fmt = function(v) return v .. " Scans" end,
-        desc = "Aus so vielen Scans wird der übliche Preis gebildet. Mehr = ruhiger, aber reagiert langsamer auf "
-            .. "Preisänderungen." }, "maxHistory", "MARKET")
+        desc = "Aus so vielen Scans wird der übliche Preis gebildet. Scans kurz hintereinander werden zusammengelegt, "
+            .. "so reicht der Verlauf etwa 3 Stunden je Scan zurück. Mehr = ruhiger, reagiert langsamer." }, "maxHistory", "MARKET")
     EndCard()
     page:SetHeight(-page.y)
     page.contentH = -page.y
@@ -2448,6 +2455,8 @@ local function CreateSettings(parent)
         function() if UpdateMinimapButton then UpdateMinimapButton() end end)
     f.undercutToggle = Toggle("Unterboten-Warnung", "Prüft deine Auktionen beim Öffnen des AH und nach jedem Scan.",
         "undercutWarn")
+    f.tipToggle = Toggle("Preise im Item-Tooltip", "Zeigt in jedem Item-Tooltip das niedrigste Angebot im AH, den "
+        .. "Median aus deinen Scans, die Menge im AH, den Abverkauf und den Händlerpreis. Mit Umschalt für den ganzen Stapel.", "tipPrices")
     f.auctionatorToggle = Toggle("Suche über Auctionator", "Klick auf eine Zeile sucht in Auctionators Einkaufsliste, "
         .. "falls installiert.", "useAuctionator")
     EndCard()
@@ -2467,6 +2476,9 @@ local function CreateSettings(parent)
         "guildShare")
     f.guildAutoToggle = Toggle("Neue Scans automatisch holen", "Holt einen Gildenscan von selbst, wenn er neuer ist als "
         .. "deine eigenen Daten. Ältere Scans holst du im Fenster \"Scans aus der Gilde\".", "guildAuto")
+    f.guildFillToggle = Toggle("Lücken mit Gildenscans füllen", "Holt nach und nach ältere Gildenscans aus Stunden, in "
+        .. "denen du noch keine Daten hast (Scan-Abdeckung) oder die für den Rhythmus noch Tage brauchen. Immer nur einer "
+        .. "zur selben Zeit, im Hintergrund.", "guildFill")
     f.guildNotifyToggle = Toggle("Hinweis im Chat", "Meldet geteilte und übernommene Scans im Chat.", "guildNotify")
     do
         local b = T.Button(card, "Scans aus der Gilde", 180, 24)
@@ -2569,9 +2581,9 @@ local function CreateSettings(parent)
     function f:Sync()
         for _, h in ipairs(self.sliders) do h:Sync() end
         self.autoToggle:Sync()
-        self.minimapToggle:Sync()
+        self.minimapToggle:Sync(); self.tipToggle:Sync()
         self.apiToggle:Sync()
-        self.guildToggle:Sync(); self.guildAutoToggle:Sync(); self.guildNotifyToggle:Sync()
+        self.guildToggle:Sync(); self.guildAutoToggle:Sync(); self.guildFillToggle:Sync(); self.guildNotifyToggle:Sync()
         self.seasonToggle:Sync()
         self.undercutToggle:Sync()
         self.auctionatorToggle:Sync()
@@ -2684,6 +2696,10 @@ local function ShowLogTooltip(row, d)
     GameTooltip:AddDoubleLine("AH-Preis damals:", Money(d.price), 1, 1, 1)
     GameTooltip:AddDoubleLine(d.kind == "SNIPE" and "Üblicher Preis:" or "Händlerpreis:", Money(d.target), 1, 1, 1)
     GameTooltip:AddDoubleLine("Gewinn:", Money(d.profit), 1, 1, 1)
+    if d.unsure then
+        GameTooltip:AddLine("Damals unsicher (z. B. Wunschpreis eines einzelnen Angebots).",
+            C.orange[1], C.orange[2], C.orange[3], true)
+    end
     GameTooltip:AddLine(" ")
     GameTooltip:AddDoubleLine("Als Deal gesehen:", (d.seen or 1) .. (d.seen == 1 and " Scan" or " Scans"), 1, 1, 1)
     GameTooltip:AddDoubleLine("Zuerst:", date("%d.%m. %H:%M", d.first), 1, 1, 1)
@@ -2860,6 +2876,13 @@ local function ShowRowTooltip(row)
                 1, 1, 1, d.slow and C.orange[1] or 1, d.slow and C.orange[2] or 1, d.slow and C.orange[3] or 1)
         else
             GameTooltip:AddDoubleLine("Abverkauf:", "noch keine Daten", 1, 1, 1, 0.6, 0.6, 0.6)
+        end
+        if d.unsure and Market.Snipes then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Unsicher:", C.orange[1], C.orange[2], C.orange[3])
+            for _, line in ipairs(Market.Snipes.DoubtLines(d)) do
+                GameTooltip:AddLine("- " .. line, C.orange[1], C.orange[2], C.orange[3], true)
+            end
         end
     else
         local u = db.upgrade
@@ -3085,6 +3108,11 @@ end
 ---------------------------------------------------------------------------
 
 local function SelectTab(id)
+    -- anderer Reiter, anderer Zusammenhang: die Suche gilt nur für den Reiter, in dem sie eingegeben wurde
+    if id ~= currentTab and searchText ~= "" then
+        searchText = ""
+        if ui then ui.search:SetText(""); ui.search:ClearFocus() end
+    end
     currentTab = id
     if ui then ui.scroll:ScrollToTop() end
     RefreshUI()
@@ -3998,6 +4026,7 @@ local function VisibleDeals()
     local quals = db.qualFilter[currentTab]
     if quals and not next(quals) then quals = nil end
     local topOnly = currentTab == "UPGRADE" and db.upTopOnly and db.settings.topDeals ~= false
+    local sureOnly = currentTab == "SNIPE" and db.snipeSureOnly
     -- Items dieser Ansicht: nur wenn eines davon seine Itemdaten bekommt, wird neu gezeichnet
     local listed = {}
     Market.listedIDs = listed
@@ -4005,6 +4034,8 @@ local function VisibleDeals()
         if d.itemID then listed[d.itemID] = true end
         if topOnly and not d.top then
             -- nur Top-Deals gewünscht
+        elseif sureOnly and d.unsure then
+            -- nur sichere Snipes gewünscht
         elseif cats and not cats[Market.Category(d.itemID)] then
             -- nicht in den gewählten Kategorien
         elseif quals and not quals[Market.Quality(d.itemID) or -1] then
@@ -4307,8 +4338,7 @@ local function StockRows()
         r.key = key
         r.itemID = r.itemID or (key and tonumber(string.match(key, "^(%d+)")))
         local m = key and idx.byKey[key]
-        local h = key and db.history[key]
-        r.median = (h and #h > 0) and Median(h) or nil
+        r.median = key and Market.Prices.Usual(key) or nil
         r.cur, r.curLive = m and m.price, m and m.live
         local _, _, _, vendor = GetInfo(r.itemID or 0)
         r.deposit = r.itemID and Deposit(r.itemID, vendor) or 0
@@ -4620,7 +4650,12 @@ local function CraftRows()
             include = (next(chars) ~= nil or not next(unl)) and (not flt.mine or mine)
         end
         local profOk = not flt.prof or (r.prof or "Unbekannt") == flt.prof
-        local productPrice = Market.PriceOfItem(r.out)
+        -- Produkt: der niedrigere von üblichem und aktuellem Preis. Ein einzelnes Billigangebot oder ein
+        -- liegengebliebener Wunschpreis soll die Rechnung nicht kippen (bis 1.34 nur der aktuelle Preis).
+        local productNow, productKey = Market.PriceOfItem(r.out)
+        local productUsual = productKey and Market.Prices.Usual(productKey) or nil
+        local productPrice = productNow
+        if productUsual and (not productNow or productUsual < productNow) then productPrice = productUsual end
         local _, _, _, sellPrice = GetInfo(r.out)
         if include and profOk and (productPrice or (sellPrice or 0) > 0) then
             local cost, missing, parts, fromVendor = 0, {}, {}, 0
@@ -4666,6 +4701,7 @@ local function CraftRows()
                 out[#out + 1] = {
                     viewRow = "CRAFT", craftRow = true, key = tostring(recipeID), itemID = r.out, name = r.name,
                     qty = qty, cost = cost, value = value, profit = profit, productPrice = productPrice,
+                    productNow = productNow, productUsual = productUsual,
                     margin = margin, parts = parts, complete = complete, deposit = dep, fromVendor = fromVendor,
                     worth = worth, slow = days and days > 7 or false, sellDays = days, prof = r.prof,
                     diff = (not flt.unlearned and mine) and diff or nil,
@@ -4842,6 +4878,13 @@ VIEWS.CRAFT = {
         if d.ahValue then
             GameTooltip:AddDoubleLine("Im AH verkauft (nach Gebühren):", Money(d.ahValue)
                 .. ((d.qty or 1) ~= 1 and string.format(" für %g", d.qty) or ""), 1, 1, 1, ahC, ahC, ahC)
+            if d.productUsual and d.productPrice == d.productUsual and d.productNow ~= d.productUsual then
+                GameTooltip:AddLine(string.format("Gerechnet mit dem üblichen Preis %s; gerade im AH: %s.",
+                    Money(d.productUsual), d.productNow and Money(d.productNow) or "kein Angebot"), 0.6, 0.6, 0.6, true)
+            elseif d.productUsual and d.productNow and d.productNow < d.productUsual then
+                GameTooltip:AddLine(string.format("Gerechnet mit dem aktuellen Preis %s (üblich: %s).",
+                    Money(d.productNow), Money(d.productUsual)), 0.6, 0.6, 0.6, true)
+            end
         else
             GameTooltip:AddDoubleLine("Im AH:", "kein Preis bekannt", 1, 1, 1, 0.6, 0.6, 0.6)
         end
@@ -5080,9 +5123,8 @@ function Market.AskWatch(d)
     local cur = db.watch[id]
     local default = cur and cur.target
     if not default then
-        local h = db.history[key]
         local m = Market.Index().byKey[key]
-        local base = (h and #h > 0 and Median(h)) or (m and m.price) or d.price
+        local base = Market.Prices.Usual(key) or (m and m.price) or d.price
         if base then default = math.max(1, math.floor(base * 0.8 / 100 + 0.5) * 100) end
     end
     local data = { id = id, key = key, itemID = itemID, name = name, default = default and GoldText(default) or "" }
@@ -5175,8 +5217,8 @@ VIEWS.WATCH = {
         GameTooltip:AddDoubleLine("Günstigstes Angebot:", d.cur and (Money(d.cur) .. (d.live and "" or " (älter)"))
             or "unbekannt", 1, 1, 1)
         if d.qty then GameTooltip:AddDoubleLine("Angebot:", d.qty .. " Stück", 1, 1, 1) end
-        local h = db.history[d.key]
-        if h and #h > 0 then GameTooltip:AddDoubleLine("Üblicher Preis:", Money(Median(h)), 1, 1, 1) end
+        local usual = Market.Prices.Usual(d.key)
+        if usual then GameTooltip:AddDoubleLine("Üblicher Preis:", Money(usual), 1, 1, 1) end
         if d.added then GameTooltip:AddDoubleLine("Gemerkt seit:", date("%d.%m.%Y", d.added), 1, 1, 1) end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Fällt der Preis bei einem Markt-Scan auf das Ziel oder darunter, meldet "
@@ -5769,6 +5811,7 @@ local function RenderRow(row, d, i, ctx)
             text = text .. T.Hex(C.muted) .. "  (Variante lädt ...)|r"
         end
         if d.slow then text = text .. T.Hex(C.orange) .. "  langsam|r" end
+        if d.unsure and d.kind == "SNIPE" then text = text .. T.Hex(C.orange) .. "  unsicher|r" end
         if d.instant then text = text .. T.Hex(C.muted) .. "  ohne Verlauf|r" end
         if d.seasonRow and d.preliminary then text = text .. T.Hex(C.orange) .. "  Tendenz|r" end
         if d.overBudget then text = text .. T.Hex(C.red) .. "  über Budget|r" end
@@ -5971,6 +6014,7 @@ function Market.CreateQualRow(parent, x, y, width, tabFn, from, allW, allLabel)
     for i, q in ipairs(list) do
         -- letzter Knopf nimmt den Rest, damit die Reihe bündig mit den Zeilen darüber abschließt
         local bx = aw + 4 + (i - 1) * (bw + 4)
+        if i == #list then row.lastW = width - bx end
         local b = T.Button(parent, "", (i == #list) and (width - bx) or bw, 24)
         b:SetPoint("TOPLEFT", x + bx, y)
         b.q, b.qLabel = q.q, string.format("|cff%02x%02x%02x%s|r", math.floor(q.color[1] * 255),
@@ -6045,7 +6089,21 @@ function Market.CreateCatControls(f)
         c.cats[#c.cats + 1] = b
         x = x + bw + 4
     end
-    c.qual = Market.CreateQualRow(c, X0, -33, CW, function() return currentTab end, 0, AW, "Alle")
+    -- rechts neben der Seltenheit: "Nur sichere" (nur Snipes; bei Vendor-Flips nimmt die Reihe die volle Breite)
+    local SW = 132
+    c.qual = Market.CreateQualRow(c, X0, -33, CW - SW - 4, function() return currentTab end, 0, AW, "Alle")
+    c.sureW = SW
+    c.sure = T.Button(c, "Nur sichere", SW, 24)
+    c.sure:SetPoint("TOPLEFT", X0 + CW - SW, -33)
+    c.sure:SetScript("OnClick", function()
+        db.snipeSureOnly = not db.snipeSureOnly or nil
+        ui.scroll:ScrollToTop()
+        RefreshUI()
+    end)
+    T.Tooltip(c.sure, "Nur sichere Snipes", "Blendet unsichere Snipes aus. Unsicher heißt: Der übliche Preis ist "
+        .. "fraglich, z. B. weil er von einem einzelnen Angebot stammt, das liegen blieb, weil andere Varianten "
+        .. "des Items viel billiger sind oder weil sich das Item kaum verkauft. Unsichere stehen sonst am Ende "
+        .. "der Liste; die Gründe zeigt der Tooltip.")
     c:Hide()
     return c
 end
@@ -6086,6 +6144,18 @@ function Market.RefreshCatControls(c)
         end
     end
     c.qual:Refresh(deals[currentTab])
+    -- "Nur sichere" nur bei Snipes; bei Vendor-Flips reicht die Seltenheits-Reihe bis an den Rand
+    local snipe = currentTab == "SNIPE"
+    local last = c.qual.quals[#c.qual.quals]
+    if last and c.qual.lastW then last:SetWidth(c.qual.lastW + (snipe and 0 or c.sureW + 4)) end
+    if snipe then
+        local n = Market.Snipes and Market.Snipes.CountSure(deals.SNIPE) or 0
+        c.sure:SetText(n > 0 and string.format("Nur sichere  %s%d|r", T.Hex(C.muted), n) or "Nur sichere")
+        c.sure:SetActive(db.snipeSureOnly == true)
+        c.sure:Show()
+    else
+        c.sure:Hide()
+    end
 end
 end
 
@@ -6544,7 +6614,13 @@ RefreshUI = function()
     end
 
     if #list == 0 then
-        if total > 0 then
+        if total > 0 and searchText == "" and currentTab == "SNIPE" and db.snipeSureOnly then
+            ui.empty:SetText(string.format("Keine sicheren Snipes.\n\n%d unsichere sind ausgeblendet (Knopf "
+                .. "\"Nur sichere\" oben). Ihr üblicher Preis ist fraglich, Details im Tooltip.",
+                total - Market.Snipes.CountSure(deals.SNIPE)))
+        elseif total > 0 and searchText == "" then
+            ui.empty:SetText("Kein Treffer mit den gewählten Filtern.")
+        elseif total > 0 then
             ui.empty:SetText("Kein Treffer für \"" .. searchText .. "\".")
         elseif view then
             ui.empty:SetText(view.empty())
@@ -6729,10 +6805,10 @@ end
 -- Neue Funktionen deshalb in eigene Dateien; was sie von hier brauchen, steht in Market.core,
 -- db und ui reicht Market.Bind weiter (oben bei Market).
 Market.core = {
-    Print = Print, Median = Median, AddSample = AddSample, GetInfo = GetInfo, DisplayName = DisplayName,
+    Print = Print, Median = Median, GetInfo = GetInfo, DisplayName = DisplayName,
     PlayerLevel = PlayerLevel, ProfileOf = ProfileOf, BuildWeights = BuildWeights, Score = Score,
     StatsOfLink = StatsOfLink, EquippedScore = EquippedScore, UpgradeContext = UpgradeContext, CanUse = CanUse,
-    Deposit = Deposit, SellTime = SellTime, deals = deals,
+    Deposit = Deposit, SellTime = SellTime, deals = deals, Money = Money, GetInstant = GetInstant,
     RefreshUI = function(...) return RefreshUI(...) end,
     QueueEvaluate = function(...) return QueueEvaluate(...) end,
     PAD = PAD, FRAME_W = FRAME_W, MAX_LEVEL = MAX_LEVEL,

@@ -41,6 +41,10 @@ GoldFlip/                       das Addon
   Fights.lua                    Leveln/Endgame: Stufen der Gegner aus den Kämpfen (Market.FightProfile)
   Api.lua                       Export (GoldFlipExport) und Lua-Schnittstelle GoldFlipAPI.v1
   Guild.lua                     Scans mit der Gilde teilen (Addon-Nachrichten, Archiv, Fenster)
+  Prices.lua                    Preisverlauf und üblicher Preis (Gewicht nach Zeitabstand, Market.Prices)
+  Snipes.lua                    Verlässlichkeit der Snipes (unsicher: liegengebliebenes Angebot, teure Variante)
+  GuildCodec.lua                Gildenscans kodieren (Format 1/2), komprimieren, Jobs in Häppchen (Market.GuildCodec)
+  Tooltip.lua                   Preise im Item-Tooltip wie Auctionator (Market.Tooltip)
 GoldFlip_Rhythmus/              Mini-Addon, nur damit GoldFlipRhythmDB in einer eigenen Datei landet
 GoldFlip-API/                   Python-REST-Server (nur stdlib) + openapi.yaml (OpenAPI 3.1) + Vertragstest
 dev/tests/                      Lua-Test-Harnesses mit WoW-Stubs, Render-Skripte
@@ -55,7 +59,7 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   **Neue Funktionen kommen in eigene Dateien** (jede Datei hat ihr eigenes Limit), eingetragen in der
   TOC **nach** `GoldFlip.lua`. Muster siehe `Coverage.lua`, `Fights.lua`, `Api.lua`, `Guild.lua`:
   - `local Market = ns.Market`; interne Bausteine aus `GoldFlip.lua` stehen in `Market.core`
-    (Print, Median, AddSample, GetInfo, DisplayName, PlayerLevel, ProfileOf, BuildWeights, Score,
+    (Print, Median, Money, GetInstant, GetInfo, DisplayName, PlayerLevel, ProfileOf, BuildWeights, Score,
     StatsOfLink, EquippedScore, UpgradeContext, Deposit, SellTime, deals, RefreshUI, QueueEvaluate,
     PAD, FRAME_W, MAX_LEVEL). Fehlt etwas, dort ergänzen.
   - `db` und `ui` kommen über `Market.Bind(function(d, u) db, ui = d, u end)`; `GoldFlip.lua` ruft
@@ -204,13 +208,47 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   Filter.
 
 ### GoldFlip.lua – Snipes
-- Erwarteter Preis = Median der Billigstpreise früherer Scans (× Rhythmus-Faktor). Gedeckelt durch:
-  - `e.recent` (Median der letzten 3 Scans, ab 4 Scans), wenn unter 90 % des Medians: Markt gefallen
-    (`deal.trend`); der Rhythmus-Faktor gilt danach zusätzlich.
-    Ein Angebot, das 3 Scans in Folge tief liegt, ist darum kein Snipe mehr.
+- **Preisverlauf (ab 1.35, `Prices.lua`):** `db.history[key]` = Billigstpreise je Scan (höchstens `maxHistory`),
+  `h.t` = Zeit des neuesten Werts, `h.w` = Gewichte als Text, ein Zeichen je Wert in 36steln (`"0"` = 1/36 …
+  `"z"` = voll; fehlt `h.w`, zählen alle voll, so sieht auch ein Verlauf von vor 1.35 aus). Ein Wert zählt nach dem
+  Abstand zum nächsten Wert des Items, voll ab `Prices.GAP` = 3 Std. (gerundet, mindestens 1/36); der neueste
+  zählt immer voll. **Verworfen (1.35):** je Item höchstens ein Wert je 3 Std. (der neueste ersetzte den Wert des
+  Abschnitts) – das warf Messungen weg, vor allem Gildenscans kurz vor dem eigenen. Nicht erneut vorschlagen.
+  - `Market.Prices.Record(key, preis, t)` hängt an; ist der Verlauf voll, legt `Trim` die zwei leichtesten Nachbarn
+    (ohne den neuesten, zusammen höchstens voll) zusammen (Preis des schwereren, gleich schwer: der neuere), sonst
+    fällt der älteste weg. Der Dauerscan schreibt jede Runde (die 30-Min.-Drossel bis 1.34 ist weg).
+  - `Market.Prices.RecordShared` (Gilde): neuer als `h.t` = anhängen; bis 3 Std. älter = vor dem neuesten einfügen
+    (der Wert davor verliert das Gewicht); älter = nicht einzuordnen. Ohne `h.t`: nur, wenn neuer als `db.lastRecordAt`.
+  - `Market.Prices.Stats(h, itemID, suffix)` → gewichteter Median (bei genau halbem Gewicht die Mitte), Summe der
+    Gewichte (`samples`, vergleicht mit `minSamples`), `recent`. Ausrüstung (`Prices.IsGear`: Zufallswert oder
+    `GetInstant` mit Platz): gleiche Preise in Folge zählen zusammen höchstens voll. Zwischengespeichert je Reihe.
+  - `Market.Prices.Usual(key)` = üblicher Preis für Verkaufen, Merkliste, Tooltip eigener Auktionen, `GetPrice` und
+    Export (`samples` dort abgerundet, ganzzahlig). Handwerk: Produktwert = min(üblich, aktuell)
+    (`productUsual`, `productNow`, Zeile im Tooltip).
+  - Tests: Alte Scan-Tests setzen nach dem Laden `ns.Market.Prices.GAP = 0` (jeder Scan zählt voll wie bis 1.34);
+    die Gewichtung selbst prüft harness66.
+- Erwarteter Preis = üblicher Preis (s. o.) vor diesem Scan (× Rhythmus-Faktor). Gedeckelt durch:
+  - `e.recent` (gewichteter Median der letzten 3 vollen Werte, ab 4 vollen), wenn unter 90 % des Medians: Markt
+    gefallen (`deal.trend`); der Rhythmus-Faktor gilt danach zusätzlich.
+    Ein Angebot, das etwa 9 Stunden lang tief liegt, ist darum kein Snipe mehr (ein paar schnelle Scans reichen nicht).
   - das übrige Angebot aus dem Komplett-Scan (`lastScan.instant`): allein 30 Min. gültig, als
     Deckel 6 Std. (`deal.capped`).
   - Auctionator, wenn der Median mehr als das 2-fache (exakt) bzw. 3-fache beträgt (`deal.apCap`).
+- **Verlässlichkeit (ab 1.35, `Snipes.lua`):** `Market.Snipes.Begin(lastScan.MARKET)` zu Beginn von Evaluate,
+  `Market.Snipes.Judge(deal, e)` vor `AddDeal`. Gründe in `deal.doubts`, dann `deal.unsure`:
+  - `family`: Zufallswert-Variante, Ziel mehr als 3-mal der Median der anderen Varianten desselben Items im
+    aktuellen Scan (mind. 3 mit Verlauf; `famMed`, `famN`).
+  - `stale`: nur Ausrüstung (Zufallswert oder `GetInstant` mit Platz): der häufigste exakte Preis im Verlauf
+    zählt (gewichtet wie der Median) mind. 4 und mind. die Hälfte der Scans und liegt bei mind. 90 % des Ziels (`staleScans`,
+    `staleOf`, `stalePrice`). Bei Massenware bleibt der Billigstpreis auch bei Käufen gleich, darum nicht dort.
+  - `nosales`: Abverkauf bekannt und ≤ 0,01/Tag.
+  - Bewusst kein Grund: wenig Verlauf, unbekannter Abverkauf (sonst nach der Installation alles unsicher).
+  Unsichere: hinten sortiert (`SortDeals`), kein „Großer Deal!“ (`Alert`), Markierung „unsicher“, Gründe im
+  Tooltip (`Market.Snipes.DoubtLines`), Knopf „Nur sichere“ (`db.snipeSureOnly`, `catCtl.sure`, nur im
+  Snipes-Tab), im Log `e.unsure` und beim Kürzen zuerst weg. Export/`GetDeal`: `unsure`, `doubts`.
+  Ausgewertet an echten Daten (2.12.2026): 968 Kandidaten an einem Tag, 657 stale, 209 family, 234 ohne Grund.
+- **Mindest-Abverkauf (`minSales`):** ab 1.35 fallen auch Items ohne Abverkauf-Daten heraus (vorher kamen
+  genau sie durch; bei 20/Tag blieben nur Ladenhüter mit Zufallswert). Ausrüstung schafft selten über 1–2/Tag.
 - **Scan-Auswertung in Häppchen (ab 1.34):** `FinishScanBody` legt einen Job an (`Market.StoreBegin`,
   in `scan.job`), `Market.RunStore` verarbeitet je Bild etwa 8 ms (`debugprofilestop`, ohne Uhr 2000 Items)
   über `Market.StoreStep`, danach `Market.FinishScanTail` (`StoreDone` tauscht erst dann `lastScan` aus,
@@ -229,6 +267,7 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
 - **Kein Flackern (ab 1.34):** `SortDeals` entscheidet Gleichstand nach `key` (`table.sort` ist nicht stabil).
   `GET_ITEM_INFO_RECEIVED` zeichnet nur neu, wenn das Item in der angezeigten Liste steht (`Market.listedIDs`,
   gefüllt in `VisibleDeals`); nach einem großen Scan kommen sonst Daten für Tausende Items. Test: harness62.
+- Ein Reiterwechsel leert die Suche oben (`SelectTab`, ab 1.35; der Zusammenhang wechselt).
 - Kontrollraster in den Tabs Upgrades, Snipes und Vendor. Knopfbreiten richten sich nach dem
   Inhalt (`RefreshCatControls`).
 - Einstellungen in Seiten und Karten. Schalter werden in `f:Sync` synchronisiert.
@@ -275,7 +314,8 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   - `L.RhythmProgress(db, t)` liefert `hoursOk` (Uhrzeiten mit 3 Tagen, Maximum über alle Items),
     `hourDays`, `pairDays`, `todayHours`/`todayList` (heute gescannt, zählt ab morgen),
     `itemsReady` und Vorschläge nur zu Spielzeiten (tagsüber zuerst). Die Scan-Abdeckung zeigt
-    Streifen (grün zählt, gelb noch zu wenige Tage), farbige Wochentage und das Kästchen (rot X /
+    Streifen (grün = geprüft, `hourOk`; hellgrün = Tendenz ab `L.SEASON_TEND_HOURS` Tagen, `hourTend`, ab 1.35;
+    gelb noch zu wenige Tage), farbige Wochentage und das Kästchen (rot X /
     grün OK = `itemsReady > 0`). `Market.RhythmHints` liefert `enough, status, legend, tip`;
     `Market.RhythmEmptyText` erklärt eine leere Liste konkret.
 - **Abverkauf:**
@@ -299,17 +339,74 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   Absender sendet bei Bereichen genau diese Stücke, nichts, was schon in der Warteschlange steht (`G.queued`). Archiv `db.scanArchive` (Realm-Feld: nur in derselben Tabelle ändern, eine neue Tabelle ginge beim Speichern
   verloren; nur mit Gilde, 6 Scans / 7 Tage;) ein
   normaler Scan höchstens alle 30 Min., das vorhandene Abbild bleibt dabei gültig, weil es schon angekündigt
-  sein kann; alle Items, Basis-62-Text `Market.GuildEncode/Decode`). Drossel: Stoß 8, dann
-  1,5/s; nur echte Drosselung (Ergebnis 3/8 bzw. false) wird wiederholt, höchstens 10-mal, andere Fehler
+  sein kann; alle Items, Basis-62-Text `Market.GuildEncode/Decode`, ab 1.35 in `GuildCodec.lua`). Drossel (ab 1.35):
+  Stoß 10, dann 1/s wie das Spiel je Präfix, nach einer gemeldeten Drosselung 2 s Pause; nur echte Drosselung (Ergebnis 3/8 bzw. false) wird wiederholt, höchstens 10-mal, andere Fehler
   werden verworfen. Automatisch geholt wird je Absender höchstens alle 15 Min.; Stücke mit ungültiger
   Nummer werden ignoriert. Übernahme `Market.GuildImport`: nur angefragte Daten,
-  Preise außerhalb Median ×10 / ÷10 verworfen; Preisverlauf nur, wenn neuer als `db.lastRecordAt`;
+  Preise außerhalb Median ×10 / ÷10 verworfen; Preisverlauf über `Market.Prices.RecordShared`;
   `L.RecordDaily`, `L.RecordSeasonShared` (vergangene Tage in `s.ext`, ausgewertet von `L.FinalizeShared`
   nach 2 Min. Ruhe und beim Speichern), `L.RecordCoverageShared` → `db.coverageShared` (in der Ablage
   `r.shared`, violetter Punkt). `db.guildImported` merkt übernommene Scans. Einstellungen `guildShare`,
   `guildAuto`, `guildNotify`. Downloads ohne Antwort verfallen nach 10 Min. Fußzeile rechts oben: letzter Austausch
   (`db.guildLast`, `Market.RefreshGuildInfo`, Klick öffnet das Gildenfenster). Ingame noch nicht geprüft:
   Drossel auf Forever, Empfang über den Gildenkanal.
+- **Gilde ab 1.35 (komprimiert, Häppchen, Lücken):**
+  - **Leitungsprobe:** 10 s nach dem Login (danach bei jedem „L“-Takt, solange offen) sendet GoldFlip
+    `T|1|<Bytes 1-127>` und `T|2|<Bytes 128-255>` an die Gilde. Kommt das eigene Echo unverändert zurück,
+    gilt `G.wire = true`; verändert `false`; ohne Echo bleibt es `nil` (nur Format 1). Ingame noch nicht geprüft.
+  - **Format 2:** Spalten (ID-Abstand, Stufe, Zufallswert, Preis, Menge; Varianten derselben ID mit Abstand),
+    `C_EncodingUtil.CompressString` (Zlib), Nullbyte maskiert (Byte 0 wird Byte 1 + Byte 2, Byte 1 wird Byte 1 +
+    Byte 3, `Codec.Escape`). An echten Daten
+    434 KB → 118 KB, rund 500 statt 1.900 Nachrichten (etwa 8 statt 31 Min.). Nachrichten: `B|id|t|K/S|n`
+    (Ankündigung, nur mit `G.wire == true`, immer vor dem alten `A` für ältere Versionen), `Q|Ziel|id[|Bereiche]`
+    (Anfrage), `E|id|nr|gesamt|daten` (Stücke). Der Absender packt erst bei der ersten Anfrage (Job „pack“,
+    `G.packed[id]`, Anfragen währenddessen in `G.packWait`), Warteschlangen je Format (`"E"..id`, `"D"..id`).
+    Der Empfänger nimmt `B` nur, wenn er selbst komprimieren kann und `G.wire ~= false` (`entry.v = 2`).
+    Gibt `Watch` bei Format 2 auf, ohne dass in diesem Download ein Stück kam (`dl.fresh == 0`), gilt der Scan danach
+    als Format 1; `G.failed` sperrt ihn 1 Std. fürs Lückenfüllen und für `Resume`.
+  - **Twinks / Weiterladen (ab 1.35, ohne Protokolländerung):** `GoldFlipDB` gilt für den Account, Twinks auf demselben
+    Realm haben dasselbe `scanArchive` und kündigen dieselben Scans an. `Ident(e)` = `ID:Zeit:Item-Zahl` erkennt sie.
+    Übernommen wird zusätzlich als `db.guildImported["#"..Ident]` gemerkt; `Imported(e)` prüft `Name:ID`, `#Ident` und
+    (für Daten der Beta) Einträge mit gleicher ID in `guildSeen`. `GuildRequest` lehnt ab, wenn derselbe Scan schon
+    lädt, übernommen wird oder übernommen ist (`DownloadOf`, `ImportingSame`). Abgebrochene Downloads (Absender
+    offline in `GuildDropOffline`, `Watch` gibt auf, `GuildPurge`) landen mit ihren Stücken in `G.partial[Ident]`
+    (nur im Speicher, 30 Min., `Park`/`Unpark`); `Seen`, `Resume` (nach Abbrüchen, vor dem Lückenfüllen) und
+    `GuildRequest` setzen dort fort, angefangen komprimiert auch beim Twink, der nur `A` angekündigt hat. Andere
+    Stückzahl beim Fortsetzen = neu beginnen (`dl.resumed`); gleiche Stückzahl, andere Bytes fängt die Prüfsumme.
+    `GuildGaps` zählt denselben Scan nur einmal. Bewusst keine Account-Kennung in den Nachrichten: `A` und `B`
+    werden in 1.34 bzw. der 1.35-Beta streng geprüft (`^…$`), ein Zusatzfeld machte sie unlesbar. Test: harness69.
+  - **Übernahme in Häppchen:** `E`-Downloads laufen als Job „import“ (`Codec.AddJob`, je Bild etwa 8 ms,
+    `Codec.Step` alle 250 Items): `Unpack` → `GuildDecode2` → `ImportItems` → `ImportTail`. Beschädigt
+    (Prüfsumme) = Meldung im Chat, `G.failed`. Format 1 (`D`) bleibt am Stück (`Market.GuildImport`, auch für
+    Tests). `Market.FlushStore(ownOnly)` bringt laufende Übernahmen mit zu Ende (`Market.GuildFlush`), außer bei
+    `StartScan` (`ownOnly`, sonst Ruckler im Dauerscan; eigener Scan und Übernahme ordnen beide nach Zeit ein).
+    **Lua 5.1:** `Codec.Step` (yield) nie innerhalb von `pcall`, `table.sort` oder gsub-Rückrufen aufrufen; die
+    Tests laufen unter 5.4 und merken das nicht.
+  - **Lücken füllen** (`guildFill`, Standard an): `Market.GuildGaps()` liefert Gildenscans, die etwas bringen:
+    Stufe 1 = in dieser Wochentag-Stunde weder eigene noch Gildendaten (`db.coverage`, `db.coverageShared`),
+    Stufe 2 = Uhrzeit für den Rhythmus noch nicht geprüft. Ausgenommen: dieselbe Stunde desselben Tages ist schon
+    bekannt (eigenes Archiv, `db.lastScanAt`, übernommene oder ladende Gildenscans), übernommen, gerade geladen,
+    `G.failed` jünger als 1 Std. Neueste zuerst. `Market.GuildFillNext` setzt zuerst angehaltene Downloads fort
+    (`Resume`), dann je Absender einen, von verschiedenen Absendern parallel bis `MAX_DL` = 3 (`Busy(from, limit)`:
+    true, wenn von `from` schon einer lädt oder das Limit erreicht ist; ebenso beim automatischen Holen in `Seen`).
+    `ScheduleFill` mit 30 s Pause nach Ankündigungen, Übernahmen, Abbrüchen und im 15-Min.-Takt.
+  - **Warten und Mitlesen (ab 1.35.1):** Anfragen sind adressiert, Stücke (`D`/`E`) nicht: Sie gehen an die ganze
+    Gilde, jeder sieht sie. Ein Absender hat eine Warteschlange (1 Nachricht/s), sendet also einen Scan nach dem
+    anderen. `G.active[Absender]` = Zeit seines letzten Stücks (irgendeines Scans). `Watch` zählt keinen Fehlversuch,
+    solange er sendet (`Sending`, 25 s), höchstens `WAIT_MAX` = 30 Min.; `dl.waiting` („wartet“), `dl.alive` hält
+    `GuildPurge` ab, alle 4 Runden wird erneut angefragt (der Absender schickt nichts doppelt). Mitlesen (`Along`):
+    Stück eines Scans ohne eigenen Download, der in `guildSeen` steht und lohnt (neuer als `lastScanAt` + 10 Min. bei
+    `guildAuto` oder Lücke laut `GuildGaps` bei `guildFill`) → `GuildRequest(e, nil, { v2 = Format des Stücks })`
+    ohne eigene Anfrage, bis `MAX_ALONG` = 6 Downloads; Entscheidung je Scan höchstens alle 5 Min. (`G.along`).
+    Nach der Übertragung fragt `Watch` nur nach den Stücken vor dem Einstieg. Test: harness70.
+    Fenster: Markierung „Lücke“/„für Rhythmus“, Fortschritt mit Restzeit; Tooltip der Fußzeile über
+    `Market.GuildStatusLines` (nur einspaltige Zeilen: `AddDoubleLine` mit leerer linker Seite lief ineinander).
+- **Item-Tooltip (ab 1.35, `Tooltip.lua`):** `TooltipDataProcessor.AddTooltipPostCall` (sonst `OnTooltipSetItem`)
+  hängt Zeilen an GameTooltip und ItemRefTooltip, nicht in GoldFlips Fenster (`Ours`): „AH niedrigstes“
+  (`Market.Index`, Alter aus `db.lastScanAt`, `h.t` oder Tagespreis), „AH Median“ (`Market.Prices.Usual`, Scans),
+  „Im AH“, „Abverkauf“ (`core.SellTime`), „Händler“. Umschalt = ganzer Stapel (`C_Container.GetContainerItemInfo`).
+  Schlüssel aus dem Link: `id:Stufe aus GetItemInfo:Zufallswert (8. Feld):0`, ohne Treffer `Index().byID`.
+  Einstellung `tipPrices`. Test: harness68.
 - **Rezepte:** `L.CaptureRecipes` übernimmt nichts aus fremden Berufsfenstern (`L.IsForeignTradeSkill`:
   im Chat verlinkt, Gilde, NPC). Beim Login löst `L.PruneForeignRecipes` den Charakter von Rezepten aus
   Berufen, die er laut `L.PlayerProfessions` (Fertigkeiten-Liste) nicht hat; ist eine Gruppe zugeklappt,
@@ -344,7 +441,8 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..64`.
+  Run-Skripten erweitern; dort steht jeweils `4..70` (harness66: Preisverlauf nach Zeit gewichtet, harness67: Gilde komprimiert und
+  Lücken füllen, harness68: Item-Tooltip, harness69: Twinks und Weiterladen, harness70: Warten, parallel, Mitlesen).
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

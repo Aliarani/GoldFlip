@@ -29,7 +29,7 @@ C_Item.GetItemStats = function(link)
   return c
 end
 local ns = {}
-for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0 -- jeder Scan zählt voll (wie bis 1.34)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(8)
 local d = GoldFlipDB
 local api = GoldFlipAPI.v1

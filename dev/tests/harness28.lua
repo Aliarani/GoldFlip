@@ -18,7 +18,7 @@ C_Item.GetItemInfo = function(id)
 end
 C_AuctionHouse.GetItemKeyInfo = function(ik) if ik.itemID == 700 then return { itemID = 700, itemName = "Meisterhandschuhe des feurigen Zorns" } end return { itemID = ik.itemID, itemName = "Ding " .. ik.itemID } end
 local ns = {}
-for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0 -- jeder Scan zählt voll (wie bis 1.34)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(5)
 local d = GoldFlipDB
 local F = GoldFlipFrame
@@ -36,7 +36,8 @@ local function scan(price)
   F.scanBtn.scripts.OnClick(F.scanBtn); run(10)
 end
 d.settings.minProfit = 0
-for i = 1, 4 do scan(100000); CLOCK = CLOCK + 3600 end
+-- Preise schwanken (sonst wäre der übliche Preis ein liegengebliebenes Angebot: unsicher, ohne Meldung, ab 1.35)
+for i = 1, 4 do scan(100000 + i * 1000); CLOCK = CLOCK + 3600 end
 d.settings.alertProfit = 1
 local c0 = #chat
 d.catFilter.SNIPE = { GEAR = true } -- Meldungen nur für Ausrüstung

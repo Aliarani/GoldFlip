@@ -31,7 +31,7 @@ local function auctions(t) REP.list = {} for _, a in ipairs(t) do REP.list[#REP.
 local function A(id, unit, n, extra) local a = { id = id, n = n, buyout = unit * n } for k, v in pairs(extra or {}) do a[k] = v end return a end
 
 local ns = {}
-for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end
+for _, f in ipairs(tocFiles()) do assert(loadfile(arg[1] .. "/" .. f .. ".lua"))("GoldFlip", ns) end; ns.Market.Prices.GAP = 0 -- jeder Scan zählt voll (wie bis 1.34)
 fire("ADDON_LOADED", "GoldFlip"); fire("PLAYER_LOGIN"); run(4)
 local d = GoldFlipDB
 local F = GoldFlipFrame
@@ -123,8 +123,11 @@ F.scanBtn.scripts.OnClick(F.scanBtn); run(5)
 assert(REP.calls == 2 and AH.sent == 3)
 d.settings.useReplicate = true
 
--- 6) Dauerscan
+-- 6) Dauerscan (ab hier wie im Spiel: Scans kurz hintereinander zählen im Verlauf anteilig)
 d.settings.loopPause = 30
+ns.Market.Prices.GAP = 3 * 3600
+d.settings.maxHistory = 50
+local function samples() return select(2, ns.Market.Prices.Usual("300:0:0:0")) end
 local hist0 = #d.history["300:0:0:0"]
 CLOCK = CLOCK + 3600
 c0 = #chat; local s0 = sounds
@@ -134,20 +137,24 @@ run(10) -- erster Scan (Komplett-Scan, da Sperre abgelaufen)
 assert(REP.calls == 3)
 local h1 = #d.history["300:0:0:0"]
 assert(h1 == hist0 + 1, "erster Dauerscan zeichnet auf")
+local s1 = samples()
 assert(F.status.text:find("nächster Scan in 30 s"))
 run(31) -- zweiter Scan (normal, Sperrzeit)
 run(5)
 assert(AH.sent == 4, "Dauerscan hat erneut gescannt")
 run(36)
 assert(AH.sent == 5)
-assert(#d.history["300:0:0:0"] == h1, "Dauerscan schreibt nicht jede Runde in den Verlauf")
+assert(#d.history["300:0:0:0"] == h1 + 2, "jede Runde kommt in den Verlauf")
+assert(samples() - s1 < 0.1, "Runden kurz hintereinander zählen kaum: " .. (samples() - s1))
 local alerts2 = 0 for i = c0 + 1, #chat do if chat[i]:find("Großer Deal") then alerts2 = alerts2 + 1 end end
 print("Meldungen im Dauerscan:", alerts2)
 assert(alerts2 <= 1, "derselbe Deal nicht in jeder Runde")
--- nach 30 Minuten fließt wieder ein Scan ein
+-- nach 30 Minuten zählt der letzte Wert ein Sechstel
+local s2 = samples()
 CLOCK = CLOCK + 1800
 run(36)
-assert(#d.history["300:0:0:0"] == h1 + 1, "alle 30 Minuten aufgezeichnet")
+assert(#d.history["300:0:0:0"] == h1 + 3, "auch dieser Scan im Verlauf")
+assert(math.abs(samples() - s2 - 6 / 36) < 0.03, "30 Minuten = ein Sechstel: " .. (samples() - s2))
 -- Upgrade-Scan zwischendurch unterbricht den Dauerscan nicht
 TB.UPGRADE.scripts.OnClick(TB.UPGRADE)
 local sentBefore = AH.sent
