@@ -208,6 +208,7 @@ assert(not M.GuildFillNext(), "höchstens 3 zur selben Zeit")
 M.ShowGuildWindow()
 -- ausgeschaltet: nichts mehr
 G.downloads = {}
+for _, e in pairs(G.list) do e.want = nil end -- (vorgemerkte holt GoldFlip auch ohne Lückenfüllen)
 d.settings.guildFill = false
 assert(not M.GuildFillNext(), "Lücken füllen aus")
 d.settings.guildFill = true

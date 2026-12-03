@@ -31,7 +31,8 @@ local PREFIX, CHUNK, KEEP, KEEP_DAYS, BURST, RATE = "GoldFlip", 230, 6, 7, 10, 1
 local ASK_EVERY = 900 -- alle 15 Minuten die Gilde nach neuen Scans fragen
 local FILL_PAUSE = 30 -- Sekunden zwischen zwei Downloads zum Lückenfüllen
 local G = { list = {}, out = {}, downloads = {}, sending = {}, queued = {}, tokens = BURST, lastAnnounce = 0, lastList = 0,
-            packed = {}, packWait = {}, importing = {}, failed = {}, partial = {}, active = {}, along = {} }
+            packed = {}, packWait = {}, importing = {}, failed = {}, partial = {}, active = {}, along = {}, lastAuto = {},
+            gone = {} }
 Market.Guild = G
 
 local function me() return UnitName and UnitName("player") or "?" end
@@ -84,8 +85,17 @@ local function Pump()
         C_Timer.After(G.backoff == now and 2 or 0.5, Pump)
     end
 end
+-- Kurze Nachrichten (Ankündigungen, Anfragen, Antworten; ohne Stücknummer) vor die Datenstücke stellen: sonst
+-- warteten sie hinter einem ganzen Scan (bis zu 500 Stücke, über 8 Minuten). Ihre Reihenfolge untereinander bleibt.
 local function Send(channel, target, text, id, seq)
-    G.out[#G.out + 1] = { channel = channel, target = target, text = text, id = id, seq = seq }
+    local m = { channel = channel, target = target, text = text, id = id, seq = seq }
+    local at = #G.out + 1
+    if not seq then
+        for i = 2, #G.out do -- Platz 1 kann gerade gedrosselt wiederholt werden: bleibt vorn
+            if G.out[i].seq then at = i break end
+        end
+    end
+    table.insert(G.out, at, m)
     if id then G.sending[id] = (G.sending[id] or 0) + 1 end
     if id and seq then G.queued[id] = G.queued[id] or {}; G.queued[id][seq] = true end
     if not G.pumping then Pump() end
@@ -486,7 +496,7 @@ local function Watch(key)
                 if dl.v2 and (dl.fresh or 0) == 0 then dl.entry.v = nil end
                 Park(dl)
                 if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-                if not Resume() then ScheduleFill() end
+                ScheduleFill(2) -- der nächste (vorgemerkt, Twink, Lücke)
                 return
             end
             dl.lastAt = GetTime()
@@ -504,6 +514,13 @@ function Market.GuildRequest(entry, fill, along)
     local key = entry.from .. ":" .. entry.id
     -- derselbe Scan lädt schon (auch von einem Twink) oder ist schon da
     if DownloadOf(entry) or Importing(key) or ImportingSame(entry) or Imported(entry) then return false end
+    -- je Absender eine Anfrage: er sendet ohnehin einen Scan nach dem anderen. Weitere sind vorgemerkt und kommen
+    -- dran, sobald er frei ist (Market.GuildFillNext). Mitlesen fragt nichts an und zählt nicht.
+    if not along and Busy(entry.from, math.huge) then
+        if not entry.want then entry.want, entry.wantAt = true, time() end
+        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+        return false
+    end
     local id = Ident(entry)
     local p = Unpark(id)
     G.partial[id] = nil
@@ -517,6 +534,7 @@ function Market.GuildRequest(entry, fill, along)
     G.downloads[key] = dl
     G.failed[key] = nil
     entry.want = true -- bleibt gemerkt (auch über /reload), bis der Scan übernommen ist
+    entry.wantAt = entry.wantAt or time()
     if not along then AskFor(dl) end
     Watch(key)
     if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
@@ -571,10 +589,36 @@ function Market.GuildDropOffline()
     end
     if dropped > 0 then
         if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
-        if not Resume() then ScheduleFill() end
+        ScheduleFill(2)
     end
     return dropped
 end
+
+-- Scan aus der Liste nehmen, den der Absender nicht mehr hat (samt Download und aufgehobenen Stücken)
+local function Forget(key)
+    local e = List()[key]
+    List()[key] = nil
+    local dl = G.downloads[key]
+    G.downloads[key] = nil
+    if type(e) == "table" and (dl or e.want) and not Imported(e) then
+        -- ein Twink desselben Accounts hat ihn genauso wenig (gleiches Archiv)
+        G.partial[Ident(e)] = nil
+    end
+end
+Market.GuildForget = Forget
+-- Ein Absender hebt nur seine KEEP neuesten Scans auf (alle Versionen: 6). Kennen wir KEEP neuere von ihm, hat er
+-- die älteren sicher nicht mehr: eine Anfrage bliebe unbeantwortet. Rückgabe: Zahl der entfernten.
+local function PruneStale(from)
+    local mine = {}
+    for key, e in pairs(List()) do
+        if type(e) == "table" and e.from == from and e.t then mine[#mine + 1] = { key = key, t = e.t } end
+    end
+    if #mine <= KEEP then return 0 end
+    table.sort(mine, function(a, b) if a.t ~= b.t then return a.t > b.t end return a.key < b.key end)
+    for i = KEEP + 1, #mine do Forget(mine[i].key) end
+    return #mine - KEEP
+end
+Market.GuildPruneStale = PruneStale
 
 ---------------------------------------------------------------------------
 -- Lücken füllen: welche Gildenscans bringen etwas, das du noch nicht hast?
@@ -623,13 +667,44 @@ function Market.GuildGaps()
     return out
 end
 
--- Lücken füllen: zuerst angehaltene Downloads fortsetzen, dann die wichtigsten Lücken, je Absender einer, von
--- verschiedenen Absendern parallel (bis MAX_DL). true, wenn etwas angefangen wurde.
+-- Die nächsten Downloads (nach Abbrüchen, Übernahmen, Ankündigungen, im 15-Min.-Takt), je Absender einer, von
+-- verschiedenen Absendern parallel bis MAX_DL, in dieser Reihenfolge:
+--   1. angehaltene Downloads fortsetzen (Resume)
+--   2. vorgemerkte (geklickt oder angefangen, auch aus der letzten Sitzung; die zuerst gemerkten zuerst)
+--   3. neuer als die eigenen Daten (guildAuto; auch schon bekannte Scans, z. B. nach dem Login; der neueste zuerst,
+--      je Absender höchstens alle 15 Minuten, sonst lädt ein Dauerscan ständig)
+--   4. Lücken (guildFill)
+-- true, wenn etwas angefangen wurde.
 function Market.GuildFillNext()
     G.fillAt = nil
-    if not enabled() or db.settings.guildFill == false or Busy() then return false end
-    local started = false
+    if not enabled() or Busy() then return false end
+    local started, now = false, time()
     while Resume() do started = true end
+    local cand = {}
+    for key, e in pairs(List()) do
+        if type(e) == "table" and e.t and now - (G.failed[key] or 0) > 3600 and not Imported(e) and not DownloadOf(e)
+            and not ImportingSame(e) then
+            if e.want then
+                cand[#cand + 1] = { e = e, key = key, p = 1, s = e.wantAt or 0 }
+            elseif db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600
+                and now - (G.lastAuto[e.from] or 0) >= ASK_EVERY then
+                cand[#cand + 1] = { e = e, key = key, p = 2, s = -e.t }
+            end
+        end
+    end
+    table.sort(cand, function(a, b)
+        if a.p ~= b.p then return a.p < b.p end
+        if a.s ~= b.s then return a.s < b.s end
+        return a.key < b.key
+    end)
+    for _, c in ipairs(cand) do
+        if Busy() then break end
+        if not Busy(c.e.from) and not (c.p == 2 and now - (G.lastAuto[c.e.from] or 0) < ASK_EVERY) then
+            if c.p == 2 then G.lastAuto[c.e.from] = now end
+            if Market.GuildRequest(c.e) then started = true end
+        end
+    end
+    if db.settings.guildFill == false then return started end
     for _, gap in ipairs(Market.GuildGaps()) do
         if Busy() then break end
         if not Busy(gap.entry.from) and Market.GuildRequest(gap.entry, gap.prio) then started = true end
@@ -637,10 +712,14 @@ function Market.GuildFillNext()
     return started
 end
 -- nächsten Download nach einer kurzen Pause (mehrere Anlässe kurz hintereinander zählen einmal)
+-- (ein früherer Termin ersetzt einen späteren; G.fillAt = true sperrt, nur für Tests)
 ScheduleFill = function(delay)
-    if G.fillAt or not db or db.settings.guildFill == false then return end
-    G.fillAt = time()
-    C_Timer.After(delay or FILL_PAUSE, function() if G.fillAt then Market.GuildFillNext() end end)
+    if not db then return end
+    delay = delay or FILL_PAUSE
+    local due = GetTime() + delay
+    if G.fillAt and (G.fillAt == true or G.fillAt <= due) then return end
+    G.fillAt = due
+    C_Timer.After(delay, function() if G.fillAt == due then Market.GuildFillNext() end end)
 end
 Market.GuildScheduleFill = ScheduleFill
 
@@ -672,6 +751,16 @@ function Market.GuildStatusLines()
     for key in pairs(G.importing) do
         if Importing(key) then out[#out + 1] = { "Übernimmt gerade einen Gildenscan ...", 0.5, 0.8, 1 } break end
     end
+    local queued = 0
+    for _, e in pairs(List()) do
+        if type(e) == "table" and e.want and not DownloadOf(e) and not Imported(e) and Busy(e.from, math.huge) then
+            queued = queued + 1
+        end
+    end
+    if queued > 0 then
+        out[#out + 1] = { string.format("Vorgemerkt: %d %s, je Absender einer nach dem anderen.", queued,
+            queued == 1 and "Scan" or "Scans"), 0.6, 0.6, 0.6 }
+    end
     if db.settings.guildFill ~= false and enabled() then
         local n = #Market.GuildGaps()
         if n > 0 then
@@ -695,6 +784,11 @@ local function Seen(from, id, t, k, n, size, v2)
     if size then e.size = size end
     if v2 then e.v = 2 end
     seen[key] = e
+    -- mehr als KEEP Scans von ihm bekannt: die ältesten hat er nicht mehr (auch dieser, wenn er dazugehört)
+    if PruneStale(from) > 0 and not seen[key] then
+        if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+        return
+    end
     if isNew and not Imported(e) then
         local recent = time() - e.t < 7200
         if recent and db.settings.guildNotify ~= false then
@@ -705,15 +799,16 @@ local function Seen(from, id, t, k, n, size, v2)
         -- je Absender höchstens alle 15 Minuten (so oft fragt GoldFlip die Gilde), sonst lädt ein
         -- Dauerscan ständig
         G.lastAuto = G.lastAuto or {}
-        if db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600 and not Busy(from)
+        if db.settings.guildAuto ~= false and e.t > (db.lastScanAt or 0) + 600 and not Busy(from) and not Busy()
             and time() - (G.lastAuto[from] or 0) >= ASK_EVERY then
             G.lastAuto[from] = time()
             Market.GuildRequest(e)
         end
     end
     -- angefangen und unterbrochen (z. B. /reload): weiter holen, sobald der Absender sich meldet; ebenso, wenn ein
-    -- Twink denselben Scan anbietet, dessen Download beim anderen Charakter abbrach (aufgehobene Stücke)
-    if ((not isNew and e.want) or Unpark(Ident(e))) and not Imported(e) and not G.downloads[key] then
+    -- Twink denselben Scan anbietet, dessen Download beim anderen Charakter abbrach (aufgehobene Stücke). Lädt von
+    -- ihm schon etwas, bleibt er vorgemerkt (GuildRequest) und kommt danach dran.
+    if ((not isNew and e.want) or Unpark(Ident(e))) and not Imported(e) and not G.downloads[key] and not Busy() then
         Market.GuildRequest(e)
     end
     ScheduleFill()
@@ -769,12 +864,29 @@ local function OnMessage(text, channel, sender)
         if not target or not isMe(target) or not enabled() then return end
         local v2 = kind == "Q"
         if v2 and not Codec.CanCompress() then return end
+        local found = false
         for _, e in ipairs(db.scanArchive or {}) do
             if e.id == tonumber(id) then
+                found = true
                 Market.GuildRemember("out", from, e.t, e.n)
                 if v2 and not G.packed[e.id] then PackAndServe(e, ranges) else Serve(e, ranges, v2) end
                 break
             end
+        end
+        -- nicht mehr im Archiv (nur die 6 neuesten bleiben): "N|id" = nicht mehr da (ab 1.35.2; ältere Versionen
+        -- ignorieren es), höchstens einmal je Minute und Scan
+        if not found and time() - (G.gone[id] or 0) >= 60 then
+            G.gone[id] = time()
+            Send("GUILD", nil, "N|" .. id)
+        end
+    elseif kind == "N" and channel == "GUILD" then
+        -- der Absender hat diesen Scan nicht mehr: aus der Liste, ein Download dafür endet, der nächste kommt dran
+        local id = string.match(text, "^N|(%d+)$")
+        local key = id and (from .. ":" .. id)
+        if key and List()[key] then
+            Forget(key)
+            if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
+            ScheduleFill(2)
         end
     elseif (kind == "D" or kind == "E") and (channel == "GUILD" or channel == "WHISPER") then -- Flüstern: ältere Testversion
         local id, seq, total, payload = string.match(text, "^[DE]|(%d+)|(%d+)|(%d+)|(.*)$")
@@ -803,6 +915,7 @@ local function OnMessage(text, channel, sender)
                 local ok, err = pcall(Market.GuildImport, dl.entry, data)
                 if not ok then Print("|cffff6060Gildenscan konnte nicht übernommen werden:|r " .. tostring(err)) end
             end
+            ScheduleFill(2) -- der Absender ist frei: der nächste (vorgemerkt, neuer, Lücke)
         end
         if Market.RefreshGuildWindow then Market.RefreshGuildWindow() end
     end
@@ -835,6 +948,10 @@ gf:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
                 if type(e) ~= "table" or time() - (e.t or 0) > KEEP_DAYS * 86400 then db.guildSeen[k] = nil end
             end
             G.list = db.guildSeen
+            -- je Absender nur die KEEP neuesten: ältere hat er nicht mehr (bis 1.35.1 blieben sie in der Liste)
+            local senders = {}
+            for _, e in pairs(db.guildSeen) do senders[e.from or "?"] = true end
+            for from in pairs(senders) do PruneStale(from) end
         end
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
         -- Leitungsprobe, dann fragen, wer neue Scans hat, und das alle 15 Minuten wieder (bis die Probe geklappt
@@ -900,6 +1017,9 @@ function Market.RefreshGuildWindow()
                 end
                 row.btn:SetText(txt)
                 row.btn:Disable()
+            elseif e.want and Busy(e.from, math.huge) then
+                -- von diesem Absender lädt schon ein anderer: kommt danach dran
+                row.btn:SetText("vorgemerkt"); row.btn:Disable()
             else
                 row.btn:SetText("Holen"); row.btn:Enable()
             end
@@ -912,7 +1032,7 @@ function Market.RefreshGuildWindow()
     end
     win.empty:SetShown(#list == 0)
     local fill = db.settings.guildFill == false and "Lücken füllen ist aus"
-        or (next(gaps) and "Lücken werden nacheinander gefüllt" or "keine Lücken, die die Gilde füllen kann")
+        or (next(gaps) and "Lücken werden nach und nach gefüllt" or "keine Lücken, die die Gilde füllen kann")
     win.foot:SetText(string.format("Eigene Scans zum Teilen: %d  ·  %s  ·  %s", #(db and db.scanArchive or {}),
         enabled() and "Teilen ist an" or (T.Hex(C.orange) .. "Teilen ist aus oder keine Gilde|r"), fill))
 end

@@ -399,6 +399,16 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
     `guildAuto` oder Lücke laut `GuildGaps` bei `guildFill`) → `GuildRequest(e, nil, { v2 = Format des Stücks })`
     ohne eigene Anfrage, bis `MAX_ALONG` = 6 Downloads; Entscheidung je Scan höchstens alle 5 Min. (`G.along`).
     Nach der Übertragung fragt `Watch` nur nach den Stücken vor dem Einstieg. Test: harness70.
+  - **Vormerken, veraltete Scans (ab 1.35.2):** `GuildRequest` fragt je Absender nur einen Scan an (`Busy(from,
+    math.huge)`); sonst `e.want`/`e.wantAt` („vorgemerkt“ im Fenster und Tooltip). `Market.GuildFillNext` (über
+    `ScheduleFill(Sekunden)`, ein früherer Termin ersetzt einen späteren; `G.fillAt = true` sperrt in Tests) holt
+    der Reihe nach: `Resume`, vorgemerkte (nach `wantAt`), neuer als `lastScanAt` + 10 Min. (`guildAuto`, auch schon
+    bekannte Scans nach dem Login, je Absender höchstens alle 15 Min. über `G.lastAuto`), Lücken (`guildFill`).
+    Nach jedem fertigen, aufgegebenen oder „N“-Download `ScheduleFill(2)`. Jeder Absender hebt nur `KEEP` = 6 Scans
+    auf (alle Versionen): `PruneStale(from)` entfernt beim Empfänger die älteren (in `Seen` und beim Login),
+    `Forget(key)` samt Download und Stücken. Anfrage nach einem Scan, den der Absender nicht mehr hat: `N|id`
+    (höchstens einmal je Minute und Scan, `G.gone`; ältere Versionen ignorieren es). `Send` stellt Nachrichten ohne
+    Stücknummer vor die Datenstücke (Platz 1 bleibt). Test: harness71.
     Fenster: Markierung „Lücke“/„für Rhythmus“, Fortschritt mit Restzeit; Tooltip der Fußzeile über
     `Market.GuildStatusLines` (nur einspaltige Zeilen: `AddDoubleLine` mit leerer linker Seite lief ineinander).
 - **Item-Tooltip (ab 1.35, `Tooltip.lua`):** `TooltipDataProcessor.AddTooltipPostCall` (sonst `OnTooltipSetItem`)
@@ -441,8 +451,8 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..70` (harness66: Preisverlauf nach Zeit gewichtet, harness67: Gilde komprimiert und
-  Lücken füllen, harness68: Item-Tooltip, harness69: Twinks und Weiterladen, harness70: Warten, parallel, Mitlesen).
+  Run-Skripten erweitern; dort steht jeweils `4..71` (harness66: Preisverlauf nach Zeit gewichtet, harness67: Gilde komprimiert und
+  Lücken füllen, harness68: Item-Tooltip, harness69: Twinks und Weiterladen, harness70: Warten, parallel, Mitlesen, harness71: Vormerken und veraltete Scans).
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt

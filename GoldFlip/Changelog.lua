@@ -3,6 +3,16 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.35.2", items = {
+        "Gilde: Je Gildenmitglied nur noch eine Anfrage zur selben Zeit (es sendet ohnehin einen Scan nach dem "
+            .. "anderen). Weitere Scans von ihm, angeklickt oder vom letzten Mal angefangen, stehen als \"vorgemerkt\" "
+            .. "in der Liste und kommen von selbst dran, sobald es frei ist.",
+        "Gilde: Jedes Mitglied hebt nur seine 6 neuesten Scans auf. Ältere verschwinden jetzt aus der Liste, statt "
+            .. "ewig auf \"angefragt\" zu stehen; wer 1.35.2 hat, antwortet außerdem \"nicht mehr da\".",
+        "Gilde: Ankündigungen und Antworten warten beim Absender nicht mehr hinter einem ganzen Scan.",
+        "Gilde: Scans, die neuer sind als deine Daten, holt GoldFlip auch dann automatisch, wenn sie schon vor dem "
+            .. "Login bekannt waren (je Mitglied höchstens einer alle 15 Minuten).",
+    } },
     { version = "1.35.1", items = {
         "Gilde: Twinks desselben Accounts bieten dieselben Scans an. GoldFlip erkennt das jetzt und übernimmt einen "
             .. "Scan nicht mehr doppelt. Bricht ein Download ab, weil der Absender ausloggt oder nicht mehr antwortet, "
