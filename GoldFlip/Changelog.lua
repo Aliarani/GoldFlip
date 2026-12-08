@@ -3,6 +3,12 @@
 local _, ns = ...
 
 ns.CHANGELOG = {
+    { version = "1.35.3", items = {
+        "Niedrigster Preis und Menge im AH kommen jetzt immer aus dem neuesten Scan. Ist ein übernommener Gildenscan "
+            .. "neuer als dein eigener, gilt er (Tooltip, Verkaufen, Handwerk, Merkliste, Unterboten-Prüfung), das Alter im Tooltip ist das des "
+            .. "Gildenscans. Scannst du danach selbst, gilt wieder dein Scan.",
+        "Preise aus Gildenscans erscheinen sofort nach der Übernahme, nicht erst nach deinem nächsten eigenen Scan.",
+    } },
     { version = "1.35.2", items = {
         "Gilde: Je Gildenmitglied nur noch eine Anfrage zur selben Zeit (es sendet ohnehin einen Scan nach dem "
             .. "anderen). Weitere Scans von ihm, angeklickt oder vom letzten Mal angefangen, stehen als \"vorgemerkt\" "

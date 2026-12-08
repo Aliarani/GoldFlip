@@ -262,6 +262,11 @@ end
 local function ImportItems(entry, items, step)
     if Market.FlushStore then Market.FlushStore() end -- eigenen Scan erst fertig speichern
     local t, n = entry.t, 0
+    -- neuer als der eigene letzte Scan und als der bisher neueste Gildenscan: wird der aktuelle Stand für den
+    -- niedrigsten Preis und die Menge im AH (Market.Index), bis ein neuerer Scan kommt. Nur im Speicher.
+    local gl = Market.guildLatest
+    local glT = gl and gl.realm == db.realmKey and gl.t or 0
+    local latest = t > (db.lastScanAt or 0) and t > glT and {} or nil
     for i, it in ipairs(items) do
         local h = db.history[it.key]
         local med = h and #h > 0 and Median(h)
@@ -270,10 +275,16 @@ local function ImportItems(entry, items, step)
             Market.Prices.RecordShared(it.key, it.p, t)
             ns.L.RecordDaily(db, it.key, it.p, t)
             ns.L.RecordSeasonShared(db, it.key, it.id, it.p, it.q, t)
+            if latest then latest[it.key] = { p = it.p, q = it.q } end
             n = n + 1
         end
         if step and i % 250 == 0 then step() end
     end
+    -- (während der Übernahme in Häppchen kann ein eigener Scan fertig geworden sein: der wäre neuer)
+    if latest and t > (db.lastScanAt or 0) then
+        Market.guildLatest = { t = t, from = entry.from, realm = db.realmKey, items = latest }
+    end
+    Market.priceVer = (Market.priceVer or 0) + 1 -- Tagespreise geändert: Preisübersicht neu aufbauen
     return n
 end
 

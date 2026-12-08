@@ -4193,8 +4193,12 @@ do -- Marktpreise, eigene Auktionen, Ansichten Verkaufen und Handwerk
 local marketIdx = {}
 function Market.Index()
     local today = ns.L.Day()
+    -- ab 1.35.3: der neueste Scan zählt, auch ein übernommener Gildenscan (Market.guildLatest, Guild.lua), wenn
+    -- er neuer ist als der eigene letzte Scan
+    local gl = Market.guildLatest
+    if gl and (gl.realm ~= db.realmKey or gl.t <= (db.lastScanAt or 0)) then gl = nil end
     if marketIdx.src == lastScan.MARKET and marketIdx.n == #lastScan.MARKET and marketIdx.day == today
-        and marketIdx.realm == db.realmKey then
+        and marketIdx.realm == db.realmKey and marketIdx.gl == gl and marketIdx.ver == Market.priceVer then
         return marketIdx
     end
     local byKey, byName, byID = {}, {}, {}
@@ -4202,8 +4206,15 @@ function Market.Index()
         local p, day = ns.L.PriceOn(h, today, 6)
         if p then byKey[key] = { price = p, fresh = (day == today) } end
     end
-    for _, e in ipairs(lastScan.MARKET) do
-        byKey[e.key] = { price = e.price, qty = e.qty, fresh = true, live = true }
+    if gl then
+        -- t: Zeit des Scans (für das Alter im Tooltip); was im Gildenscan fehlt, war da nicht im AH
+        for key, e in pairs(gl.items) do
+            byKey[key] = { price = e.p, qty = e.q, fresh = true, live = true, t = gl.t, from = gl.from }
+        end
+    else
+        for _, e in ipairs(lastScan.MARKET) do
+            byKey[e.key] = { price = e.price, qty = e.qty, fresh = true, live = true }
+        end
     end
     -- Namen für alle Items nachzuschlagen ist teuer; nur bei Bedarf (erster Zugriff)
     setmetatable(byName, { __index = function(t, k)
@@ -4221,7 +4232,9 @@ function Market.Index()
             if not cur or m.price < byKey[cur].price then byID[id] = key end
         end
     end
-    marketIdx = { src = lastScan.MARKET, n = #lastScan.MARKET, day = today, realm = db.realmKey,
+    -- ver: Gildenübernahmen ändern die Tagespreise (Market.priceVer, Guild.lua)
+    marketIdx = { src = lastScan.MARKET, n = #lastScan.MARKET, day = today, realm = db.realmKey, gl = gl,
+                  ver = Market.priceVer,
                   byKey = byKey, byName = byName, byID = byID }
     return marketIdx
 end

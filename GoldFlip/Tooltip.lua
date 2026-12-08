@@ -72,8 +72,8 @@ function TT.Lines(link, count, stack)
     local m = key and Market.Index().byKey[key]
     if m and m.price then
         local when
-        if m.live and db.lastScanAt then
-            when = Age(db.lastScanAt)
+        if m.live and (m.t or db.lastScanAt) then
+            when = Age(m.t or db.lastScanAt) -- m.t: aus einem Gildenscan, der neuer ist als der eigene
         else
             local h = db.history[key]
             local p, day = ns.L.PriceOn(db.daily[key] or {}, ns.L.Day(), 14)

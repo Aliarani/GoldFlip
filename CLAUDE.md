@@ -417,6 +417,12 @@ Ins Release-Zip kommen nur `GoldFlip/` und `GoldFlip_Rhythmus/`.
   „Im AH“, „Abverkauf“ (`core.SellTime`), „Händler“. Umschalt = ganzer Stapel (`C_Container.GetContainerItemInfo`).
   Schlüssel aus dem Link: `id:Stufe aus GetItemInfo:Zufallswert (8. Feld):0`, ohne Treffer `Index().byID`.
   Einstellung `tipPrices`. Test: harness68.
+- **Neuester Scan = aktueller Preis (ab 1.35.3):** `Market.Index()` nimmt Billigstpreis und Menge (`live`) aus dem
+  neuesten Scan. `ImportItems` (Guild.lua) merkt einen übernommenen Gildenscan, der neuer ist als `db.lastScanAt` und als
+  der bisherige, in `Market.guildLatest = { t, from, realm, items[key] = { p, q } }` (nur im Speicher); dann gilt er statt
+  `lastScan.MARKET` (Einträge mit `t`, `from`; Tooltip-Alter aus `m.t`). Ein neuerer eigener Scan gilt wieder. Jede
+  Übernahme zählt `Market.priceVer` hoch, damit der Index die neuen Tagespreise sofort zeigt. Snipes und Deals bleiben
+  beim eigenen Scan. Test: harness72.
 - **Rezepte:** `L.CaptureRecipes` übernimmt nichts aus fremden Berufsfenstern (`L.IsForeignTradeSkill`:
   im Chat verlinkt, Gilde, NPC). Beim Login löst `L.PruneForeignRecipes` den Charakter von Rezepten aus
   Berufen, die er laut `L.PlayerProfessions` (Fertigkeiten-Liste) nicht hat; ist eine Gruppe zugeklappt,
@@ -451,8 +457,8 @@ Einzeln aus `dev/tests` heraus: `lua harness44.lua ../../GoldFlip .`
   (deren `PLAYER_LOGOUT` liefe zuerst). Tests, die mehrfach laden, leeren vorher `f.events` aller
   Frames (siehe `session()` in harness58).
 - **Neue Features** bekommen einen neuen `harnessNN.lua`. Danach die Liste in beiden
-  Run-Skripten erweitern; dort steht jeweils `4..71` (harness66: Preisverlauf nach Zeit gewichtet, harness67: Gilde komprimiert und
-  Lücken füllen, harness68: Item-Tooltip, harness69: Twinks und Weiterladen, harness70: Warten, parallel, Mitlesen, harness71: Vormerken und veraltete Scans).
+  Run-Skripten erweitern; dort steht jeweils `4..72` (harness66: Preisverlauf nach Zeit gewichtet, harness67: Gilde komprimiert und
+  Lücken füllen, harness68: Item-Tooltip, harness69: Twinks und Weiterladen, harness70: Warten, parallel, Mitlesen, harness71: Vormerken und veraltete Scans, harness72: neuester Scan für den aktuellen Preis).
 - **Version im Test:** `harness43.lua` prüft die Versionsnummer, sie muss beim Hochzählen
   mitgeändert werden.
 - **Render-Check (optional):** `lua render.lua <Addon> <tests> <tests>/render` schreibt
